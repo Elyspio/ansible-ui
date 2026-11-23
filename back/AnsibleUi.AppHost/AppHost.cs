@@ -1,5 +1,6 @@
-// Aspire AppHost — orchestrates MongoDB + Keycloak + the .NET API + the Vite front (dev).
+// Aspire AppHost — orchestrates MongoDB + Redis + Keycloak + the .NET API + the Vite front (dev).
 
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Projects;
@@ -13,6 +14,10 @@ var isE2E = string.Equals(builder.Configuration["E2E"], "true", StringComparison
 var mongo = builder.AddMongoDB("mongo");
 if (!isE2E) mongo.WithDataVolume();
 var mongodb = mongo.AddDatabase("ansible-ui");
+
+// SignalR backplane between API replicas. `aspire run -- --ApiReplicas 2` exercises the multi-replica path.
+var redis = builder.AddRedis("redis");
+var apiReplicas = builder.Configuration.GetValue("ApiReplicas", 1);
 
 // Keycloak (local identity provider). Realm/client/dev-user seeded from ./realms on first run.
 // Port pinned so the issuer URL is stable and identical for both the browser and the API.
@@ -28,7 +33,10 @@ const string clientId = "ansible-ui";
 // plus OIDC bearer validation pointed at the local Keycloak realm.
 var api = builder.AddProject<AnsibleUi_Web>("api")
 	.WithReference(mongodb, "MongoDB")
+	.WithReference(redis, "Redis")
+	.WithReplicas(apiReplicas)
 	.WaitFor(mongodb)
+	.WaitFor(redis)
 	.WaitFor(keycloak)
 	.WithEnvironment("Auth__Authority", authority)
 	.WithEnvironment("Auth__Audience", clientId);
@@ -40,7 +48,7 @@ if (isE2E)
 		.WithEnvironment("SshConnection__User", "e2e")
 		.WithEnvironment("SshConnection__PrivateKeyPath", "e2e")
 		.WithEnvironment("GitRepository__Path", "/e2e")
-		.WithEnvironment("GitRepository__Url", "ssh://git@example.invalid/ansible.git")
+		.WithEnvironment("GitRepository__Url", "ssh://git@example.invalid/e2e/ansible.git")
 		.WithEnvironment("GitRepository__Branch", "main")
 		.WithEnvironment("Ansible__WorkingDirectory", "/e2e")
 		.WithEnvironment("Forge__BaseUrl", "https://example.invalid")

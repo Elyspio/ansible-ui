@@ -25,7 +25,7 @@ public sealed class RunRepeatTests
 		var authorization = new FakeAuthorization(draftRun);
 		using var services = new ServiceCollection().AddSingleton<IRunRepository>(repository)
 			.AddSingleton<IRealtimeNotifier>(notifier).BuildServiceProvider();
-		using var launcher = new RunLauncher(services, NullLogger<RunLauncher>.Instance);
+		using var launcher = new RunLauncher(services, new UnusedLocks(), NullLogger<RunLauncher>.Instance);
 		var controller = Controller(repository, launcher, authorization);
 
 		var result = (await controller.Repeat(source.Id, TestContext.Current.CancellationToken)).ShouldBeOfType<CreatedAtActionResult>();
@@ -55,7 +55,7 @@ public sealed class RunRepeatTests
 		var source = Original(draftRun: true);
 		var repository = new FakeRepository(source);
 		using var services = new ServiceCollection().BuildServiceProvider();
-		using var launcher = new RunLauncher(services, NullLogger<RunLauncher>.Instance);
+		using var launcher = new RunLauncher(services, new UnusedLocks(), NullLogger<RunLauncher>.Instance);
 		var authorization = new FakeAuthorization(false);
 
 		(await Controller(repository, launcher, authorization).Repeat(source.Id, TestContext.Current.CancellationToken)).ShouldBeOfType<ForbidResult>();
@@ -69,7 +69,7 @@ public sealed class RunRepeatTests
 	{
 		var repository = new FakeRepository(null);
 		using var services = new ServiceCollection().BuildServiceProvider();
-		using var launcher = new RunLauncher(services, NullLogger<RunLauncher>.Instance);
+		using var launcher = new RunLauncher(services, new UnusedLocks(), NullLogger<RunLauncher>.Instance);
 
 		(await Controller(repository, launcher, new FakeAuthorization(false)).Repeat(Guid.NewGuid(), TestContext.Current.CancellationToken)).ShouldBeOfType<NotFoundResult>();
 
@@ -119,8 +119,18 @@ public sealed class RunRepeatTests
 		public Task SetStatusAsync(Guid id, RunStatus status, DateTime? startedAt = null, DateTime? finishedAt = null, int? exitCode = null, CancellationToken ct = default) => throw new NotSupportedException();
 		public Task AppendOutputAsync(Guid id, string chunk, CancellationToken ct = default) => throw new NotSupportedException();
 		public Task SetRecapAsync(Guid id, IReadOnlyList<HostRecap> recap, CancellationToken ct = default) => throw new NotSupportedException();
-		public Task<long> MarkRunningAsInterruptedAsync(CancellationToken ct = default) => throw new NotSupportedException();
-		public Task<IReadOnlyList<Run>> ListQueuedAsync(CancellationToken ct = default) => throw new NotSupportedException();
+		public Task<bool> HasPendingAsync(CancellationToken ct = default) => throw new NotSupportedException();
+		public Task<Run?> ClaimNextQueuedAsync(DateTime startedAt, CancellationToken ct = default) => throw new NotSupportedException();
+		public Task<bool> CancelQueuedAsync(Guid id, DateTime finishedAt, CancellationToken ct = default) => throw new NotSupportedException();
+		public Task<bool> RequestCancelAsync(Guid id, CancellationToken ct = default) => throw new NotSupportedException();
+		public Task<bool> IsCancelRequestedAsync(Guid id, CancellationToken ct = default) => throw new NotSupportedException();
+		public Task<IReadOnlyList<Run>> InterruptRunningAsync(string message, DateTime finishedAt, CancellationToken ct = default) => throw new NotSupportedException();
+	}
+
+	/// <summary>Submitting never locks: only the executor loop, not started here, does.</summary>
+	private sealed class UnusedLocks : IDistributedLock
+	{
+		public Task<IDistributedLease?> TryAcquireAsync(string name, TimeSpan wait, CancellationToken ct = default) => throw new NotSupportedException();
 	}
 
 	private sealed class FakeNotifier : IRealtimeNotifier

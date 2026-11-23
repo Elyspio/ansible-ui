@@ -1,35 +1,38 @@
 using AnsibleUi.Abstractions.Interfaces;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace AnsibleUi.Core.Services;
 
-/// <summary>Follows open Brouillons at the repository probe interval: reference-branch drift and pull request outcome.</summary>
+/// <summary>
+///     Follows open Brouillons at the repository probe interval: reference-branch drift and pull request
+///     outcome. One replica watches for all, so a Brouillon is fetched and archived once.
+/// </summary>
 public sealed class DraftWatchService(
 	DraftService drafts,
 	IRepositorySynchronizer synchronizer,
+	IDistributedLock locks,
 	IOptions<RepositorySynchronizationOptions> options,
-	ILogger<DraftWatchService> logger) : BackgroundService
+	ILogger<DraftWatchService> logger) : LeaderBackgroundService(locks, LockNames.DraftWatch, logger)
 {
-	protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+	protected override async Task RunAsLeaderAsync(CancellationToken ct)
 	{
-		while (!stoppingToken.IsCancellationRequested)
+		while (!ct.IsCancellationRequested)
 		{
 			try
 			{
-				await drafts.ReconcileAsync(synchronizer.Status.RemoteRevision, stoppingToken);
-				await Task.Delay(options.Value.ProbeInterval, stoppingToken);
+				var status = await synchronizer.GetStatusAsync(ct);
+				await drafts.ReconcileAsync(status.RemoteRevision, ct);
 			}
-			catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+			catch (OperationCanceledException) when (ct.IsCancellationRequested)
 			{
-				break;
+				throw;
 			}
 			catch (Exception e)
 			{
 				logger.LogError(e, "Brouillon watch iteration failed");
-				await Task.Delay(options.Value.ProbeInterval, stoppingToken);
 			}
+			await Task.Delay(options.Value.ProbeInterval, ct);
 		}
 	}
 }

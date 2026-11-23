@@ -5,38 +5,37 @@ using Microsoft.Extensions.Logging;
 
 namespace AnsibleUi.Core.Services;
 
+/// <summary>
+///     Owner of the published repository state. Status and snapshot live in
+///     <see cref="IRepositoryStateStore" /> so every API replica serves the same ones; the authoritative
+///     clone on Rebond is only touched under the <see cref="LockNames.Repository" /> lock, shared by all
+///     replicas. Each replica keeps a local copy of the snapshot and of the facts, keyed by revision.
+/// </summary>
 public sealed class RepositorySynchronizer(
 	IGitRepository gitRepository,
 	IRepositoryFiles files,
 	IAnsibleRebond ansibleRebond,
+	IRepositoryStateStore state,
+	IDistributedLock locks,
 	IRealtimeNotifier notifier,
 	ILogger<RepositorySynchronizer> logger) : IRepositorySynchronizer
 {
 	private readonly Lock _syncTaskLock = new();
-	private readonly Lock _statusLock = new();
-	private readonly SemaphoreSlim _repositoryLock = new(1, 1);
 	private readonly SemaphoreSlim _inventoryFactsLock = new(1, 1);
 	private RepositorySnapshot? _snapshot;
 	private FactsCache? _factsCache;
 	private Task<RepositoryStatus>? _syncTask;
-	private RepositoryStatus _status = new(null, null, null, null, false, false, false, null);
 
-	public RepositoryStatus Status
-	{
-		get
-		{
-			lock (_statusLock) return _status;
-		}
-	}
+	public Task<RepositoryStatus> GetStatusAsync(CancellationToken ct = default) => state.GetStatusAsync(ct);
 
 	public async Task<RepositorySnapshot> GetSnapshotAsync(CancellationToken ct = default)
 	{
-		if (_snapshot is not null)
-			return _snapshot;
+		if (await LoadPublishedSnapshotAsync(ct) is { } published)
+			return published;
 
 		await SynchronizeAsync(ct);
-		return _snapshot ?? throw new InvalidOperationException(
-			$"The Ansible repository is unavailable: {Status.Error}");
+		return await LoadPublishedSnapshotAsync(ct) ?? throw new InvalidOperationException(
+			$"The Ansible repository is unavailable: {(await GetStatusAsync(ct)).Error}");
 	}
 
 	public async Task<Inventory> GetInventoryAsync(CancellationToken ct = default)
@@ -44,8 +43,8 @@ public sealed class RepositorySynchronizer(
 		var snapshot = await GetSnapshotAsync(ct);
 		if (FreshFacts(snapshot.Revision) is { } fresh) return fresh;
 
-		// Never queue behind another probe or a running playbook — the inventory must stay
-		// responsive while a run holds the repository. Degrade to the last facts for this
+		// Never queue behind another probe or a running playbook (on any replica): the inventory
+		// must stay responsive while a run holds the repository. Degrade to the last facts for this
 		// revision (whatever their age) or to the structure-only inventory instead of blocking.
 		if (!await _inventoryFactsLock.WaitAsync(TimeSpan.Zero, ct))
 			return StaleFactsOrStructure(snapshot);
@@ -53,9 +52,10 @@ public sealed class RepositorySynchronizer(
 		{
 			if (FreshFacts(snapshot.Revision) is { } refreshed) return refreshed;
 
-			if (!await _repositoryLock.WaitAsync(TimeSpan.Zero, ct))
+			var lease = await locks.TryAcquireAsync(LockNames.Repository, TimeSpan.Zero, ct);
+			if (lease is null)
 				return StaleFactsOrStructure(snapshot);
-			try
+			await using (lease)
 			{
 				var facts = await ansibleRebond.GetInventoryHostFactsAsync(ct);
 				var checkedAt = DateTimeOffset.UtcNow;
@@ -92,10 +92,6 @@ public sealed class RepositorySynchronizer(
 					checkedAt.AddSeconds(FactsTtlSeconds));
 				_factsCache = cache;
 				return cache.Inventory;
-			}
-			finally
-			{
-				_repositoryLock.Release();
 			}
 		}
 		finally
@@ -142,75 +138,77 @@ public sealed class RepositorySynchronizer(
 		Func<string, Task> onOutput,
 		CancellationToken ct)
 	{
-		await _repositoryLock.WaitAsync(ct);
+		await using var lease = await locks.AcquireAsync(LockNames.Repository, ct);
+		// Losing the lease means another replica may reset the clone under the Playbook: stop it.
+		using var held = CancellationTokenSource.CreateLinkedTokenSource(ct, lease.Lost);
 		try
 		{
-			UpdateStatus(status => status with { IsRunningPlaybook = true });
-			await NotifyStatusAsync();
+			await UpdateStatusAsync(status => status with { IsRunningPlaybook = true });
 			try
 			{
-				await RefreshSnapshotUnderLockAsync(checkRemote: true, ct);
-				UpdateStatus(status => status with
+				var remoteRevision = await gitRepository.GetRemoteRevisionAsync(held.Token);
+				await RefreshSnapshotUnderLockAsync(remoteRevision, checkRemote: true, held.Token);
+				await UpdateStatusAsync(status => status with
 				{
 					LastCheckedAt = DateTimeOffset.UtcNow,
 					IsDegraded = false,
 					Error = null
 				});
-				await NotifyStatusAsync();
 			}
-			catch (Exception e)
+			catch (Exception e) when (e is not OperationCanceledException)
 			{
-				UpdateStatus(status => status with
+				await UpdateStatusAsync(status => status with
 				{
 					LastCheckedAt = DateTimeOffset.UtcNow,
 					IsDegraded = true,
 					Error = e.Message
 				});
-				await NotifyStatusAsync();
 				throw;
 			}
-			return await ansibleRebond.ExecutePlaybookAsync(playbook, options, workingDirectory, onOutput, ct);
+			return await ansibleRebond.ExecutePlaybookAsync(playbook, options, workingDirectory, onOutput, held.Token);
+		}
+		catch (OperationCanceledException) when (lease.Lost.IsCancellationRequested && !ct.IsCancellationRequested)
+		{
+			throw new InvalidOperationException("Lost the repository lock while running; the Playbook was stopped");
 		}
 		finally
 		{
-			UpdateStatus(status => status with { IsRunningPlaybook = false });
-			await NotifyStatusAsync();
-			_repositoryLock.Release();
+			await UpdateStatusAsync(status => status with { IsRunningPlaybook = false });
 		}
+	}
+
+	public async Task ClearStaleRunActivityAsync(CancellationToken ct = default)
+	{
+		if (!(await state.GetStatusAsync(ct)).IsRunningPlaybook) return;
+		await UpdateStatusAsync(status => status with { IsRunningPlaybook = false });
 	}
 
 	private async Task<RepositoryStatus> SynchronizeCoreAsync()
 	{
-		UpdateStatus(status => status with { IsSynchronizing = true, Error = null });
-		await NotifyStatusAsync();
+		await UpdateStatusAsync(status => status with { IsSynchronizing = true, Error = null });
 		try
 		{
 			var remoteRevision = await gitRepository.GetRemoteRevisionAsync();
-			UpdateStatus(status => status with
+			await UpdateStatusAsync(status => status with
 			{
 				RemoteRevision = remoteRevision,
 				LastCheckedAt = DateTimeOffset.UtcNow
-			});
+			}, notify: false);
 
-			if (_snapshot?.Revision != remoteRevision)
+			if (await state.GetSnapshotRevisionAsync() != remoteRevision)
 			{
-				await _repositoryLock.WaitAsync();
-				try
-				{
-					await RefreshSnapshotUnderLockAsync(checkRemote: false, CancellationToken.None);
-				}
-				finally
-				{
-					_repositoryLock.Release();
-				}
+				await using var lease = await locks.AcquireAsync(LockNames.Repository);
+				// Another replica, or a Run, may have published it while this one waited.
+				if (await state.GetSnapshotRevisionAsync() != remoteRevision)
+					await RefreshSnapshotUnderLockAsync(remoteRevision, checkRemote: false, lease.Lost);
 			}
 
-			UpdateStatus(status => status with { IsSynchronizing = false, IsDegraded = false, Error = null });
+			return await UpdateStatusAsync(status => status with { IsSynchronizing = false, IsDegraded = false, Error = null });
 		}
 		catch (Exception e)
 		{
 			logger.LogError(e, "Failed to synchronize the Ansible repository");
-			UpdateStatus(status => status with
+			return await UpdateStatusAsync(status => status with
 			{
 				LastCheckedAt = DateTimeOffset.UtcNow,
 				IsSynchronizing = false,
@@ -218,18 +216,16 @@ public sealed class RepositorySynchronizer(
 				Error = e.Message
 			});
 		}
-
-		await NotifyStatusAsync();
-		return Status;
 	}
 
-	private async Task RefreshSnapshotUnderLockAsync(bool checkRemote, CancellationToken ct)
+	/// <param name="checkRemote">Also repairs tracked changes and a wrong origin or branch (before a Run).</param>
+	private async Task RefreshSnapshotUnderLockAsync(string remoteRevision, bool checkRemote, CancellationToken ct)
 	{
-		var remoteRevision = checkRemote ? await gitRepository.GetRemoteRevisionAsync(ct) : Status.RemoteRevision!;
+		var publishedRevision = await state.GetSnapshotRevisionAsync(ct);
 		var mustReconcile = checkRemote &&
 			(await gitRepository.HasTrackedChangesAsync(ct) ||
 			 !await gitRepository.HasExpectedConfigurationAsync(ct));
-		var synchronized = _snapshot?.Revision != remoteRevision || mustReconcile;
+		var synchronized = publishedRevision != remoteRevision || mustReconcile;
 		if (synchronized)
 			await gitRepository.SynchronizeAsync(ct);
 
@@ -240,35 +236,47 @@ public sealed class RepositorySynchronizer(
 
 		var playbooks = await ansibleRebond.ListPlaybooksAsync(ct);
 		var inventory = await ansibleRebond.GetInventoryAsync(ct);
-		var changed = _snapshot?.Revision != localRevision;
-		_snapshot = new RepositorySnapshot(localRevision, playbooks, inventory);
+		var snapshot = new RepositorySnapshot(localRevision, playbooks, inventory);
+		await state.SaveSnapshotAsync(snapshot, ct);
+		_snapshot = snapshot;
 		_factsCache = null;
-		UpdateStatus(status => status with
+		var status = await UpdateStatusAsync(status => status with
 		{
 			Revision = localRevision,
 			RemoteRevision = remoteRevision,
 			LastSynchronizedAt = synchronized ? DateTimeOffset.UtcNow : status.LastSynchronizedAt
-		});
+		}, notify: false);
 
-		if (changed)
-			await notifier.RepositoryChangedAsync(Status);
+		if (publishedRevision != localRevision)
+			await notifier.RepositoryChangedAsync(status);
 	}
 
-	private async Task NotifyStatusAsync()
+	/// <summary>Published snapshot; read from the store again only once another revision was published.</summary>
+	private async Task<RepositorySnapshot?> LoadPublishedSnapshotAsync(CancellationToken ct)
 	{
+		var revision = await state.GetSnapshotRevisionAsync(ct);
+		if (revision is null) return null;
+		var cached = _snapshot;
+		if (cached?.Revision == revision) return cached;
+		var published = await state.GetSnapshotAsync(ct);
+		if (published is not null) _snapshot = published;
+		return published;
+	}
+
+	/// <summary>Status writes are never canceled half-way: a stale IsRunningPlaybook would outlive the Run.</summary>
+	private async Task<RepositoryStatus> UpdateStatusAsync(Func<RepositoryStatus, RepositoryStatus> update, bool notify = true)
+	{
+		var status = await state.UpdateStatusAsync(update, CancellationToken.None);
+		if (!notify) return status;
 		try
 		{
-			await notifier.RepositoryStatusChangedAsync(Status);
+			await notifier.RepositoryStatusChangedAsync(status);
 		}
 		catch (Exception e)
 		{
 			logger.LogWarning(e, "Failed to publish repository status");
 		}
-	}
-
-	private void UpdateStatus(Func<RepositoryStatus, RepositoryStatus> update)
-	{
-		lock (_statusLock) _status = update(_status);
+		return status;
 	}
 
 	private Inventory? FreshFacts(string revision)

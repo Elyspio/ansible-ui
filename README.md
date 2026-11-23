@@ -106,8 +106,10 @@ cd back
 dotnet run --project AnsibleUi.AppHost
 ```
 
-Aspire starts MongoDB, local Keycloak, the API and the Vite dev server (front on
-http://localhost:5173). Sign in with `user` / `password`. Standalone `pnpm dev` does not provide
+Aspire starts MongoDB, Redis, local Keycloak, the API and the Vite dev server (front on
+http://localhost:5173). Add `-- --ApiReplicas 2` to run two API replicas, as in Kubernetes: they
+coordinate through MongoDB (locks, Run queue, repository state) and Redis (SignalR backplane,
+`ConnectionStrings:Redis`). Sign in with `user` / `password`. Standalone `pnpm dev` does not provide
 an authenticated application.
 
 Run Docker-backed Keycloak browser tests separately after installing Playwright Chromium:

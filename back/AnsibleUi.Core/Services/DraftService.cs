@@ -13,8 +13,8 @@ public sealed record DraftUser(string Login, string Name, string Email);
 
 /// <summary>
 ///     Singleton owner of Brouillons. Every operation touching refs or the index of the shared Brouillon
-///     clone goes through <see cref="_gitLock" />; file reads and writes only touch one worktree and stay
-///     lock-free so autosave never waits behind a fetch or push.
+///     clone holds the <see cref="LockNames.Drafts" /> lock, shared by every API replica; file reads and
+///     writes only touch one worktree and stay lock-free so autosave never waits behind a fetch or push.
 /// </summary>
 public sealed class DraftService(
 	IDraftRepository drafts,
@@ -22,12 +22,12 @@ public sealed class DraftService(
 	IForge forge,
 	IAnsibleRebond ansible,
 	IRealtimeNotifier notifier,
+	IDistributedLock locks,
 	ILogger<DraftService> logger)
 {
 	private const int MaxTitleLength = 120;
 	private const int MaxMessageLength = 4000;
 
-	private readonly SemaphoreSlim _gitLock = new(1, 1);
 	private string? _fetchedRemoteRevision;
 
 	public Task<IReadOnlyList<Draft>> ListAsync(CancellationToken ct = default) => drafts.ListAsync(100, ct);
@@ -37,7 +37,7 @@ public sealed class DraftService(
 		var draft = await RequireAsync(id, ct);
 		if (draft.Status != DraftStatus.Open) return new DraftDetail(draft, null, null);
 
-		var status = await LockedAsync(() => workspace.GetStatusAsync(draft.Id, draft.Branch, ct), ct);
+		var status = await LockedAsync(held => workspace.GetStatusAsync(draft.Id, draft.Branch, held), ct);
 		CommitChecks? checks = null;
 		if (status.PushedRevision is not null)
 		{
@@ -58,7 +58,7 @@ public sealed class DraftService(
 		title = RequireText(title, MaxTitleLength, "A title is required");
 		var id = Guid.CreateVersion7();
 		var branch = $"ansible-ui/{Slug(user.Login, 24)}/{Slug(title, 40)}-{id.ToString("N")[^8..]}";
-		var baseRevision = await LockedAsync(() => workspace.CreateAsync(id, branch, ct), ct);
+		var baseRevision = await LockedAsync(held => workspace.CreateAsync(id, branch, held), ct);
 		var draft = new Draft
 		{
 			Id = id,
@@ -95,19 +95,19 @@ public sealed class DraftService(
 	{
 		message = RequireText(message, MaxMessageLength, "A commit message is required");
 		var draft = await RequireOpenAsync(id, ct);
-		await LockedAsync(async () =>
+		await LockedAsync(async held =>
 		{
 			// A push that succeeded while opening the pull request failed leaves nothing to push:
 			// skip straight to the pull request instead of failing forever.
-			var status = await workspace.GetStatusAsync(draft.Id, draft.Branch, ct);
+			var status = await workspace.GetStatusAsync(draft.Id, draft.Branch, held);
 			var alreadyPushed = !status.HasUncommittedChanges && status.PushedRevision == status.HeadRevision;
 			if (!alreadyPushed || draft.PullRequestNumber is not null)
 				draft.HeadRevision = await workspace.CommitAndPushAsync(
-					draft.Id, draft.Branch, message, new CommitAuthor(user.Name, user.Email), ct);
+					draft.Id, draft.Branch, message, new CommitAuthor(user.Name, user.Email), held);
 			else
 				draft.HeadRevision = status.PushedRevision;
 			draft.UpdatedAt = DateTime.UtcNow;
-			await drafts.UpdateAsync(draft, ct);
+			await drafts.UpdateAsync(draft, held);
 			return 0;
 		}, ct);
 
@@ -127,12 +127,12 @@ public sealed class DraftService(
 	public async Task<Draft> RebaseAsync(Guid id, CancellationToken ct = default)
 	{
 		var draft = await RequireOpenAsync(id, ct);
-		await LockedAsync(async () =>
+		await LockedAsync(async held =>
 		{
-			var head = await workspace.RebaseAsync(draft.Id, draft.Branch, ct);
+			var head = await workspace.RebaseAsync(draft.Id, draft.Branch, held);
 			if (draft.HeadRevision is not null) draft.HeadRevision = head;
 			draft.UpdatedAt = DateTime.UtcNow;
-			await drafts.UpdateAsync(draft, ct);
+			await drafts.UpdateAsync(draft, held);
 			return 0;
 		}, ct);
 		await NotifyAsync(draft);
@@ -143,17 +143,17 @@ public sealed class DraftService(
 	public async Task<Draft> SquashAsync(Guid id, string expectedRevision, CancellationToken ct = default)
 	{
 		expectedRevision = RequireText(expectedRevision, 64, "The pushed commit is required");
-		return await LockedAsync(async () =>
+		return await LockedAsync(async held =>
 		{
-			var draft = await RequireOpenAsync(id, ct);
+			var draft = await RequireOpenAsync(id, held);
 			if (draft.PullRequestNumber is not { } number)
 				throw HttpException.Conflict("Commit and push the Brouillon to open its pull request before merging");
-			var status = await workspace.GetStatusAsync(draft.Id, draft.Branch, ct);
+			var status = await workspace.GetStatusAsync(draft.Id, draft.Branch, held);
 			if (status.HasUncommittedChanges || status.PushedRevision != expectedRevision || status.HeadRevision != expectedRevision)
 				throw HttpException.Conflict("Commit and push every change, then reload the Brouillon before merging");
-			await forge.SquashPullRequestAsync(number, draft.Branch, expectedRevision, ct);
-			await workspace.RemoveAsync(draft.Id, draft.Branch, deleteRemoteBranch: true, ct);
-			await CloseAsync(draft, DraftStatus.Merged, ct);
+			await forge.SquashPullRequestAsync(number, draft.Branch, expectedRevision, held);
+			await workspace.RemoveAsync(draft.Id, draft.Branch, deleteRemoteBranch: true, held);
+			await CloseAsync(draft, DraftStatus.Merged, held);
 			return draft;
 		}, ct);
 	}
@@ -163,12 +163,12 @@ public sealed class DraftService(
 	{
 		// Under the lock end to end: the watcher must not see the pull request closed by this call
 		// and archive the Brouillon as Closed in between.
-		return await LockedAsync(async () =>
+		return await LockedAsync(async held =>
 		{
-			var draft = await RequireOpenAsync(id, ct);
-			if (draft.PullRequestNumber is { } number) await forge.ClosePullRequestAsync(number, ct);
-			await workspace.RemoveAsync(draft.Id, draft.Branch, deleteRemoteBranch: true, ct);
-			await CloseAsync(draft, DraftStatus.Abandoned, ct);
+			var draft = await RequireOpenAsync(id, held);
+			if (draft.PullRequestNumber is { } number) await forge.ClosePullRequestAsync(number, held);
+			await workspace.RemoveAsync(draft.Id, draft.Branch, deleteRemoteBranch: true, held);
+			await CloseAsync(draft, DraftStatus.Abandoned, held);
 			return draft;
 		}, ct);
 	}
@@ -194,26 +194,26 @@ public sealed class DraftService(
 	public async Task<DraftRunSource> CreateRunSourceAsync(Guid id, CancellationToken ct = default)
 	{
 		var draft = await RequireOpenAsync(id, ct);
-		var status = await LockedAsync(() => workspace.GetStatusAsync(draft.Id, draft.Branch, ct), ct);
+		var status = await LockedAsync(held => workspace.GetStatusAsync(draft.Id, draft.Branch, held), ct);
 		if (status.HasUncommittedChanges || status.PushedRevision is null || status.PushedRevision != status.HeadRevision)
 			throw HttpException.Conflict("Commit and push the Brouillon before running it");
 		return new DraftRunSource(draft.Id, draft.Title, draft.Branch, status.PushedRevision, draft.PullRequestUrl);
 	}
 
 	public Task<string> PrepareRunAsync(Guid runId, DraftRunSource source, CancellationToken ct) =>
-		LockedAsync(() => workspace.PrepareRunAsync(runId, source.Revision, ct), ct);
+		LockedAsync(held => workspace.PrepareRunAsync(runId, source.Revision, held), ct);
 
 	public Task CleanupRunAsync(Guid runId) =>
-		LockedAsync(async () =>
+		LockedAsync(async held =>
 		{
-			await workspace.CleanupRunAsync(runId, CancellationToken.None);
+			await workspace.CleanupRunAsync(runId, held);
 			return 0;
 		}, CancellationToken.None);
 
 	public Task CleanupRunsAsync(CancellationToken ct) =>
-		LockedAsync(async () =>
+		LockedAsync(async held =>
 		{
-			await workspace.CleanupRunsAsync(ct);
+			await workspace.CleanupRunsAsync(held);
 			return 0;
 		}, ct);
 
@@ -228,9 +228,9 @@ public sealed class DraftService(
 
 		if (remoteRevision is not null && remoteRevision != _fetchedRemoteRevision)
 		{
-			await LockedAsync(async () =>
+			await LockedAsync(async held =>
 			{
-				await workspace.FetchAsync(ct);
+				await workspace.FetchAsync(held);
 				return 0;
 			}, ct);
 			_fetchedRemoteRevision = remoteRevision;
@@ -257,12 +257,12 @@ public sealed class DraftService(
 		if (pull is null || pull.State == PullRequestState.Open) return;
 
 		var merged = pull.State == PullRequestState.Merged;
-		var archived = await LockedAsync(async () =>
+		var archived = await LockedAsync(async held =>
 		{
 			// Abandoned meanwhile (it closes its own pull request): keep that status.
-			if ((await drafts.GetAsync(draft.Id, ct))?.Status != DraftStatus.Open) return false;
-			await workspace.RemoveAsync(draft.Id, draft.Branch, deleteRemoteBranch: merged, ct);
-			await CloseAsync(draft, merged ? DraftStatus.Merged : DraftStatus.Closed, ct);
+			if ((await drafts.GetAsync(draft.Id, held))?.Status != DraftStatus.Open) return false;
+			await workspace.RemoveAsync(draft.Id, draft.Branch, deleteRemoteBranch: merged, held);
+			await CloseAsync(draft, merged ? DraftStatus.Merged : DraftStatus.Closed, held);
 			return true;
 		}, ct);
 		if (!archived) return;
@@ -288,17 +288,15 @@ public sealed class DraftService(
 			: throw HttpException.Conflict($"Brouillon {id} is {draft.Status}");
 	}
 
-	private async Task<T> LockedAsync<T>(Func<Task<T>> action, CancellationToken ct)
+	/// <summary>
+	///     Runs <paramref name="action" /> under the <see cref="LockNames.Drafts" /> lock. Its token also
+	///     fires when the lease is lost, since another replica may then operate the Brouillon clone.
+	/// </summary>
+	private async Task<T> LockedAsync<T>(Func<CancellationToken, Task<T>> action, CancellationToken ct)
 	{
-		await _gitLock.WaitAsync(ct);
-		try
-		{
-			return await action();
-		}
-		finally
-		{
-			_gitLock.Release();
-		}
+		await using var lease = await locks.AcquireAsync(LockNames.Drafts, ct);
+		using var held = CancellationTokenSource.CreateLinkedTokenSource(ct, lease.Lost);
+		return await action(held.Token);
 	}
 
 	private async Task NotifyAsync(Draft draft)

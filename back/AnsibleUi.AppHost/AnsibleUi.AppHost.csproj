@@ -8,6 +8,7 @@
 		<PackageReference Include="Aspire.Hosting.JavaScript" Version="13.5.4"/>
 		<PackageReference Include="Aspire.Hosting.Keycloak" Version="13.5.4-preview.1.26464.4"/>
 		<PackageReference Include="Aspire.Hosting.MongoDB" Version="13.5.4"/>
+		<PackageReference Include="Aspire.Hosting.Redis" Version="13.5.4"/>
 	</ItemGroup>
 
 	<PropertyGroup>

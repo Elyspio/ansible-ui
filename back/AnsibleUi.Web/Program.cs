@@ -24,7 +24,7 @@ builder.AddServiceDefaults();
 
 builder.Services.AddAnsibleUiDb(builder.Configuration);
 builder.Services.AddAnsibleUiCore(builder.Configuration);
-builder.Services.AddAnsibleUiSockets();
+builder.Services.AddAnsibleUiSockets(builder.Configuration);
 builder.Services.AddAnsibleUiAdapters(builder.Configuration);
 builder.Services.AddAnsibleUiGit(builder.Configuration);
 builder.Services.AddAnsibleUiAnsible(builder.Configuration);

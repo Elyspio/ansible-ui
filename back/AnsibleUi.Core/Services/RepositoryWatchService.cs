@@ -1,27 +1,28 @@
 using AnsibleUi.Abstractions.Interfaces;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace AnsibleUi.Core.Services;
 
+/// <summary>Probes the Révision distante; one replica probes for all since the published state is shared.</summary>
 public sealed class RepositoryWatchService(
 	IRepositorySynchronizer synchronizer,
+	IDistributedLock locks,
 	IOptions<RepositorySynchronizationOptions> options,
-	ILogger<RepositoryWatchService> logger) : BackgroundService
+	ILogger<RepositoryWatchService> logger) : LeaderBackgroundService(locks, LockNames.RepositoryWatch, logger)
 {
-	protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+	protected override async Task RunAsLeaderAsync(CancellationToken ct)
 	{
-		while (!stoppingToken.IsCancellationRequested)
+		while (!ct.IsCancellationRequested)
 		{
 			try
 			{
-				await synchronizer.SynchronizeAsync(stoppingToken);
-				await Task.Delay(options.Value.ProbeInterval, stoppingToken);
+				await synchronizer.SynchronizeAsync(ct);
+				await Task.Delay(options.Value.ProbeInterval, ct);
 			}
-			catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+			catch (OperationCanceledException) when (ct.IsCancellationRequested)
 			{
-				break;
+				throw;
 			}
 			catch (Exception e)
 			{

@@ -33,8 +33,8 @@ public sealed class KeycloakE2ETests
 		var page = await browser.NewPageAsync(new BrowserNewPageOptions { IgnoreHTTPSErrors = true });
 		await page.GotoAsync(frontUrl.ToString());
 
-		await page.Locator("#username").FillAsync("dev");
-		await page.Locator("#password").FillAsync("dev");
+		await page.Locator("#username").FillAsync("user");
+		await page.Locator("#password").FillAsync("password");
 		await page.Locator("#kc-login").ClickAsync();
 
 		await Expect(page.GetByText("Dev User", new PageGetByTextOptions { Exact = true })).ToBeVisibleAsync();

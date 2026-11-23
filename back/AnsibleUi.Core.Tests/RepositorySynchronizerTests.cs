@@ -2,6 +2,7 @@ using AnsibleUi.Abstractions.Exceptions;
 using AnsibleUi.Abstractions.Interfaces;
 using AnsibleUi.Abstractions.Models;
 using AnsibleUi.Core.Services;
+using AnsibleUi.Core.Tests.Fakes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 using Xunit;
@@ -33,11 +34,7 @@ public sealed class RepositorySynchronizerTests
 		var ct = TestContext.Current.CancellationToken;
 		var gitRepository = new FakeGitRepository();
 		var ansibleRebond = new FakeAnsibleRebond();
-		var synchronizer = new RepositorySynchronizer(
-			gitRepository, new FakeFiles(),
-			ansibleRebond,
-			new FakeNotifier(),
-			NullLogger<RepositorySynchronizer>.Instance);
+		var synchronizer = CreateSynchronizer(gitRepository, ansibleRebond);
 
 		var snapshots = await Task.WhenAll(
 			Enumerable.Range(0, 8).Select(_ => synchronizer.GetSnapshotAsync(ct)));
@@ -109,8 +106,7 @@ public sealed class RepositorySynchronizerTests
 		var ct = TestContext.Current.CancellationToken;
 		var gitRepository = new FakeGitRepository();
 		var notifier = new FakeNotifier();
-		var synchronizer = new RepositorySynchronizer(
-			gitRepository, new FakeFiles(), new FakeAnsibleRebond(), notifier, NullLogger<RepositorySynchronizer>.Instance);
+		var synchronizer = CreateSynchronizer(gitRepository, new FakeAnsibleRebond(), notifier: notifier);
 		await synchronizer.GetSnapshotAsync(ct);
 		var changedEvents = notifier.RepositoryChangedCalls;
 
@@ -217,11 +213,149 @@ public sealed class RepositorySynchronizerTests
 		await run;
 	}
 
-	private static RepositorySynchronizer CreateSynchronizer(FakeGitRepository gitRepository, FakeAnsibleRebond ansibleRebond) => new(
+	[Fact]
+	public async Task Replica_serves_the_snapshot_another_replica_published_without_touching_git()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var gitRepository = new FakeGitRepository();
+		var ansibleRebond = new FakeAnsibleRebond();
+		var state = new InMemoryRepositoryStateStore();
+		var locks = new InMemoryDistributedLock();
+		var first = CreateSynchronizer(gitRepository, ansibleRebond, state, locks);
+		var second = CreateSynchronizer(gitRepository, ansibleRebond, state, locks);
+		await first.SynchronizeAsync(ct);
+
+		var snapshot = await second.GetSnapshotAsync(ct);
+		var status = await second.GetStatusAsync(ct);
+
+		snapshot.Revision.ShouldBe("abc123");
+		status.Revision.ShouldBe("abc123");
+		gitRepository.RemoteRevisionCalls.ShouldBe(1);
+		gitRepository.SynchronizeCalls.ShouldBe(1);
+	}
+
+	[Fact]
+	public async Task Replica_probe_does_not_resynchronize_a_revision_another_replica_published()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var gitRepository = new FakeGitRepository();
+		var ansibleRebond = new FakeAnsibleRebond();
+		var state = new InMemoryRepositoryStateStore();
+		var locks = new InMemoryDistributedLock();
+		var first = CreateSynchronizer(gitRepository, ansibleRebond, state, locks);
+		var second = CreateSynchronizer(gitRepository, ansibleRebond, state, locks);
+		await first.SynchronizeAsync(ct);
+		gitRepository.RemoteRevision = "def456";
+		await first.SynchronizeAsync(ct);
+
+		await second.SynchronizeAsync(ct);
+
+		gitRepository.SynchronizeCalls.ShouldBe(2);
+		(await second.GetSnapshotAsync(ct)).Revision.ShouldBe("def456");
+	}
+
+	[Fact]
+	public async Task Probe_on_one_replica_waits_for_a_playbook_running_on_another()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var gitRepository = new FakeGitRepository();
+		var ansibleRebond = new FakeAnsibleRebond();
+		var state = new InMemoryRepositoryStateStore();
+		var locks = new InMemoryDistributedLock();
+		var executing = CreateSynchronizer(gitRepository, ansibleRebond, state, locks);
+		var probing = CreateSynchronizer(gitRepository, ansibleRebond, state, locks);
+		await executing.GetSnapshotAsync(ct);
+		ansibleRebond.ExecuteStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		ansibleRebond.FinishExecute = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+		var run = executing.ExecutePlaybookAsync("playbooks/site.yml", new RunOptions(), null, _ => Task.CompletedTask, ct);
+		await ansibleRebond.ExecuteStarted.Task;
+		(await probing.GetStatusAsync(ct)).IsRunningPlaybook.ShouldBeTrue();
+		gitRepository.RemoteRevision = "def456";
+		var probe = probing.SynchronizeAsync(ct);
+		await Task.Delay(50, ct);
+
+		probe.IsCompleted.ShouldBeFalse();
+		gitRepository.SynchronizeCalls.ShouldBe(1);
+		ansibleRebond.FinishExecute.SetResult();
+		await Task.WhenAll(run, probe);
+		gitRepository.SynchronizeCalls.ShouldBe(2);
+		(await executing.GetSnapshotAsync(ct)).Revision.ShouldBe("def456");
+		(await probing.GetStatusAsync(ct)).IsRunningPlaybook.ShouldBeFalse();
+	}
+
+	[Fact]
+	public async Task Inventory_degrades_while_another_replica_runs_a_playbook()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var ansibleRebond = new FakeAnsibleRebond();
+		var state = new InMemoryRepositoryStateStore();
+		var locks = new InMemoryDistributedLock();
+		var executing = CreateSynchronizer(new FakeGitRepository(), ansibleRebond, state, locks);
+		var serving = CreateSynchronizer(new FakeGitRepository(), ansibleRebond, state, locks);
+		await executing.GetSnapshotAsync(ct);
+		ansibleRebond.ExecuteStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		ansibleRebond.FinishExecute = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var run = executing.ExecutePlaybookAsync("playbooks/site.yml", new RunOptions(), null, _ => Task.CompletedTask, ct);
+		await ansibleRebond.ExecuteStarted.Task;
+
+		var inventory = await serving.GetInventoryAsync(ct);
+
+		ansibleRebond.FactsCalls.ShouldBe(0);
+		inventory.Hosts.ShouldAllBe(host => host.Status == "unknown");
+		ansibleRebond.FinishExecute.SetResult();
+		await run;
+	}
+
+	[Fact]
+	public async Task Lost_repository_lock_stops_the_playbook_and_clears_the_running_flag()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var ansibleRebond = new FakeAnsibleRebond();
+		var state = new InMemoryRepositoryStateStore();
+		var locks = new InMemoryDistributedLock();
+		var synchronizer = CreateSynchronizer(new FakeGitRepository(), ansibleRebond, state, locks);
+		await synchronizer.GetSnapshotAsync(ct);
+		ansibleRebond.ExecuteStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		ansibleRebond.FinishExecute = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var run = synchronizer.ExecutePlaybookAsync("playbooks/site.yml", new RunOptions(), null, _ => Task.CompletedTask, ct);
+		await ansibleRebond.ExecuteStarted.Task;
+
+		locks.Expire(LockNames.Repository);
+
+		var error = await Should.ThrowAsync<InvalidOperationException>(run);
+		error.Message.ShouldContain("Lost the repository lock");
+		(await state.GetStatusAsync(ct)).IsRunningPlaybook.ShouldBeFalse();
+	}
+
+	[Fact]
+	public async Task Stale_run_activity_of_a_dead_executor_is_cleared()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var state = new InMemoryRepositoryStateStore();
+		await state.UpdateStatusAsync(status => status with { IsRunningPlaybook = true }, ct);
+		var notifier = new FakeNotifier();
+		var synchronizer = CreateSynchronizer(new FakeGitRepository(), new FakeAnsibleRebond(), state, notifier: notifier);
+
+		await synchronizer.ClearStaleRunActivityAsync(ct);
+
+		(await state.GetStatusAsync(ct)).IsRunningPlaybook.ShouldBeFalse();
+		notifier.RepositoryStatusChangedCalls.ShouldBe(1);
+	}
+
+	/// <summary>Synchronizers sharing <paramref name="state" /> and <paramref name="locks" /> stand for API replicas.</summary>
+	private static RepositorySynchronizer CreateSynchronizer(
+		FakeGitRepository gitRepository,
+		FakeAnsibleRebond ansibleRebond,
+		InMemoryRepositoryStateStore? state = null,
+		InMemoryDistributedLock? locks = null,
+		FakeNotifier? notifier = null) => new(
 		gitRepository,
 		new FakeFiles(),
 		ansibleRebond,
-		new FakeNotifier(),
+		state ?? new InMemoryRepositoryStateStore(),
+		locks ?? new InMemoryDistributedLock(),
+		notifier ?? new FakeNotifier(),
 		NullLogger<RepositorySynchronizer>.Instance);
 
 	[Theory]

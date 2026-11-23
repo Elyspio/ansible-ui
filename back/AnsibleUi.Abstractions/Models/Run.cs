@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace AnsibleUi.Abstractions.Models;
 
 /// <summary>A single execution of a playbook, from submission to terminal state.</summary>
@@ -30,6 +32,13 @@ public sealed class Run
 
 	/// <summary>Per-host summary parsed from the final PLAY RECAP; empty until finished.</summary>
 	public List<HostRecap> Recap { get; set; } = [];
+
+	/// <summary>
+	///     Cancel request for a Running Run, persisted so it reaches the replica executing it. Internal
+	///     coordination only: never serialized to clients.
+	/// </summary>
+	[JsonIgnore]
+	public bool CancelRequested { get; set; }
 }
 
 /// <summary>Launch options — the only knobs exposed in v1.</summary>

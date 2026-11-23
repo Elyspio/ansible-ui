@@ -2,6 +2,7 @@ using AnsibleUi.Abstractions.Exceptions;
 using AnsibleUi.Abstractions.Interfaces;
 using AnsibleUi.Abstractions.Models;
 using AnsibleUi.Core.Services;
+using AnsibleUi.Core.Tests.Fakes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 using Xunit;
@@ -203,6 +204,24 @@ public sealed class DraftServiceTests
 		draft.Status.ShouldBe(DraftStatus.Abandoned);
 	}
 
+	[Fact]
+	public async Task Lost_lease_stops_the_git_operation_it_protected()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var locks = new InMemoryDistributedLock();
+		var (service, _, workspace, _) = Create(locks);
+		await service.CreateAsync("Fix DNS", new DraftUser("dev", "Dev User", "dev@example.test"), ct);
+		workspace.FetchStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		workspace.FetchGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var reconcile = service.ReconcileAsync("def456", ct);
+		await workspace.FetchStarted.Task;
+
+		// Another replica may now hold the lock: the fetch must not go on in parallel with its work.
+		locks.Expire(LockNames.Drafts);
+
+		await Should.ThrowAsync<OperationCanceledException>(reconcile);
+	}
+
 	[Theory]
 	[InlineData("Fix DNS", "fix-dns")]
 	[InlineData("  --Été 2026: ¡nouveau!--  ", "ete-2026-nouveau")]
@@ -215,12 +234,12 @@ public sealed class DraftServiceTests
 	private static DraftWorkspaceStatus Status(bool uncommitted, string? pushed) =>
 		new(Head, pushed, 1, 0, uncommitted, []);
 
-	private static (DraftService, FakeDraftRepository, FakeWorkspace, FakeForge) Create()
+	private static (DraftService, FakeDraftRepository, FakeWorkspace, FakeForge) Create(InMemoryDistributedLock? locks = null)
 	{
 		var repository = new FakeDraftRepository();
 		var workspace = new FakeWorkspace();
 		var forge = new FakeForge();
-		return (new DraftService(repository, workspace, forge, new FakeAnsible(), new NullNotifier(), NullLogger<DraftService>.Instance),
+		return (new DraftService(repository, workspace, forge, new FakeAnsible(), new NullNotifier(), locks ?? new InMemoryDistributedLock(), NullLogger<DraftService>.Instance),
 			repository, workspace, forge);
 	}
 
@@ -253,10 +272,13 @@ public sealed class DraftServiceTests
 			Removed.Add((draftId, deleteRemoteBranch));
 			return Task.CompletedTask;
 		}
-		public Task FetchAsync(CancellationToken ct = default)
+		public TaskCompletionSource? FetchStarted { get; set; }
+		public TaskCompletionSource? FetchGate { get; set; }
+		public async Task FetchAsync(CancellationToken ct = default)
 		{
 			Fetches++;
-			return Task.CompletedTask;
+			FetchStarted?.TrySetResult();
+			if (FetchGate is not null) await FetchGate.Task.WaitAsync(ct);
 		}
 		public Task<IReadOnlyList<string>> ListFilesAsync(Guid draftId, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<string>>([]);
 		public Task<RepositoryFile> ReadFileAsync(Guid draftId, string path, CancellationToken ct = default) => throw new NotSupportedException();

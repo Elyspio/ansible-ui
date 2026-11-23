@@ -52,21 +52,71 @@ public sealed class RunRepository(IMongoDatabase database) : IRunRepository
 			Builders<Run>.Update.Set(r => r.Recap, recap.ToList()), cancellationToken: ct);
 	}
 
-	public async Task<long> MarkRunningAsInterruptedAsync(CancellationToken ct = default)
+	public Task<bool> HasPendingAsync(CancellationToken ct = default)
 	{
-		var result = await _runs.UpdateManyAsync(
-			r => r.Status == RunStatus.Running,
-			Builders<Run>.Update
-				.Set(r => r.Status, RunStatus.Interrupted)
-				.Set(r => r.FinishedAt, DateTime.UtcNow),
-			cancellationToken: ct);
-		return result.ModifiedCount;
+		return _runs.Find(r => r.Status == RunStatus.Queued || r.Status == RunStatus.Running).Limit(1).AnyAsync(ct);
 	}
 
-	public async Task<IReadOnlyList<Run>> ListQueuedAsync(CancellationToken ct = default)
+	public async Task<Run?> ClaimNextQueuedAsync(DateTime startedAt, CancellationToken ct = default)
 	{
-		return await _runs.Find(r => r.Status == RunStatus.Queued)
-			.SortBy(r => r.CreatedAt)
+		return await _runs.FindOneAndUpdateAsync<Run>(
+			r => r.Status == RunStatus.Queued,
+			Builders<Run>.Update
+				.Set(r => r.Status, RunStatus.Running)
+				.Set(r => r.StartedAt, startedAt),
+			new FindOneAndUpdateOptions<Run>
+			{
+				Sort = Builders<Run>.Sort.Ascending(r => r.CreatedAt),
+				ReturnDocument = ReturnDocument.After
+			},
+			ct);
+	}
+
+	public async Task<bool> CancelQueuedAsync(Guid id, DateTime finishedAt, CancellationToken ct = default)
+	{
+		var result = await _runs.UpdateOneAsync(
+			r => r.Id == id && r.Status == RunStatus.Queued,
+			Builders<Run>.Update
+				.Set(r => r.Status, RunStatus.Canceled)
+				.Set(r => r.FinishedAt, finishedAt),
+			cancellationToken: ct);
+		return result.ModifiedCount == 1;
+	}
+
+	public async Task<bool> RequestCancelAsync(Guid id, CancellationToken ct = default)
+	{
+		var result = await _runs.UpdateOneAsync(
+			r => r.Id == id && r.Status == RunStatus.Running,
+			Builders<Run>.Update.Set(r => r.CancelRequested, true),
+			cancellationToken: ct);
+		return result.MatchedCount == 1;
+	}
+
+	public Task<bool> IsCancelRequestedAsync(Guid id, CancellationToken ct = default)
+	{
+		return _runs.Find(r => r.Id == id && r.CancelRequested).Limit(1).AnyAsync(ct);
+	}
+
+	public async Task<IReadOnlyList<Run>> InterruptRunningAsync(string message, DateTime finishedAt, CancellationToken ct = default)
+	{
+		var running = await _runs.Find(r => r.Status == RunStatus.Running)
+			.Project<Run>(Builders<Run>.Projection.Exclude(r => r.Output))
 			.ToListAsync(ct);
+		var interrupted = new List<Run>();
+		foreach (var run in running)
+		{
+			var result = await _runs.UpdateOneAsync(
+				r => r.Id == run.Id && r.Status == RunStatus.Running,
+				Builders<Run>.Update
+					.Set(r => r.Status, RunStatus.Interrupted)
+					.Set(r => r.FinishedAt, finishedAt)
+					.Push(r => r.Output, message),
+				cancellationToken: ct);
+			if (result.ModifiedCount == 0) continue;
+			run.Status = RunStatus.Interrupted;
+			run.FinishedAt = finishedAt;
+			interrupted.Add(run);
+		}
+		return interrupted;
 	}
 }

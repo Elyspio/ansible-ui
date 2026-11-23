@@ -2,19 +2,24 @@ using AnsibleUi.Abstractions.Interfaces;
 using AnsibleUi.Abstractions.Models;
 using AnsibleUi.Sockets.Hubs;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Logging;
 
 namespace AnsibleUi.Sockets;
 
-public sealed class RealtimeNotifier(IHubContext<RunHub> hub) : IRealtimeNotifier
+/// <summary>
+///     Best effort: REST stays the source of truth, so a failed broadcast (Redis backplane unreachable)
+///     is logged and never fails the Run or the synchronization that triggered it.
+/// </summary>
+public sealed class RealtimeNotifier(IHubContext<RunHub> hub, ILogger<RealtimeNotifier> logger) : IRealtimeNotifier
 {
 	public Task RunOutputAsync(Guid runId, string chunk)
 	{
-		return hub.Clients.Group(RunHub.GroupName(runId)).SendAsync("runOutput", runId, chunk);
+		return SendAsync("runOutput", hub.Clients.Group(RunHub.GroupName(runId)), runId, chunk);
 	}
 
 	public Task RunChangedAsync(Run run)
 	{
-		return hub.Clients.All.SendAsync("runChanged", new
+		return SendAsync("runChanged", hub.Clients.All, new
 		{
 			id = run.Id,
 			playbook = run.Playbook,
@@ -32,17 +37,17 @@ public sealed class RealtimeNotifier(IHubContext<RunHub> hub) : IRealtimeNotifie
 
 	public Task RepositoryChangedAsync(RepositoryStatus status)
 	{
-		return hub.Clients.All.SendAsync("repositoryChanged", status);
+		return SendAsync("repositoryChanged", hub.Clients.All, status);
 	}
 
 	public Task RepositoryStatusChangedAsync(RepositoryStatus status)
 	{
-		return hub.Clients.All.SendAsync("repositoryStatusChanged", status);
+		return SendAsync("repositoryStatusChanged", hub.Clients.All, status);
 	}
 
 	public Task DraftChangedAsync(Draft draft)
 	{
-		return hub.Clients.All.SendAsync("draftChanged", new
+		return SendAsync("draftChanged", hub.Clients.All, new
 		{
 			id = draft.Id,
 			title = draft.Title,
@@ -57,5 +62,17 @@ public sealed class RealtimeNotifier(IHubContext<RunHub> hub) : IRealtimeNotifie
 			pullRequestNumber = draft.PullRequestNumber,
 			pullRequestUrl = draft.PullRequestUrl
 		});
+	}
+
+	private async Task SendAsync(string method, IClientProxy clients, params object?[] args)
+	{
+		try
+		{
+			await clients.SendCoreAsync(method, args);
+		}
+		catch (Exception e)
+		{
+			logger.LogWarning(e, "Could not broadcast {Method}", method);
+		}
 	}
 }

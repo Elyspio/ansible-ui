@@ -63,7 +63,7 @@ Start complete local stack from `root/`:
 aspire run
 ```
 
-Aspire starts MongoDB, Keycloak, API, and Vite. Frontend is fixed at `http://localhost:5173`; Keycloak is fixed at `http://localhost:8080`. Local realm, client, and `user` / `password` user come from `back/AnsibleUi.AppHost/Realms/ansible-ui-realm.json`. Standalone `pnpm dev` proxies API and hubs but does not start authenticated backend services.
+Aspire starts MongoDB, Redis, Keycloak, API, and Vite. `aspire run -- --ApiReplicas 2` runs two API replicas. Frontend is fixed at `http://localhost:5173`; Keycloak is fixed at `http://localhost:8080`. Local realm, client, and `user` / `password` user come from `back/AnsibleUi.AppHost/Realms/ansible-ui-realm.json`. Standalone `pnpm dev` proxies API and hubs but does not start authenticated backend services.
 
 AppHost injects MongoDB and OIDC settings, but normal development still needs valid Rebond, Git, and Ansible settings in `back/AnsibleUi.Web/appsettings.Local.json` or another configuration provider. E2E mode injects dummy values because its browser test does not call SSH.
 
@@ -114,11 +114,11 @@ pnpm test:e2e
 
 `RepositorySynchronizer` is singleton owner of published repository state:
 
-- `RepositoryWatchService` probes configured remote branch at `RepositorySynchronization:ProbeInterval`.
+- `RepositoryWatchService` probes configured remote branch at `RepositorySynchronization:ProbeInterval`, on the leader replica only.
 - Changed revision triggers clone or authoritative reset of tracked files on Rebond, then loads Playbooks and Inventory into one immutable `RepositorySnapshot`.
 - Git failure marks status degraded but keeps last good snapshot readable.
 - Run acquires repository lock, rechecks revision, tracked changes, origin, and branch, repairs state when needed, then holds lock through Playbook execution.
-- Synchronization uses in-memory locks and assumes one API replica. Multi-replica deployment requires distributed coordination.
+- Status and snapshot live in `IRepositoryStateStore` (Mongo `repository` collection), so every replica serves the same ones; replicas cache the snapshot and facts per revision.
 - Git reset intentionally preserves untracked and ignored files because Rebond can store local secrets. Never add `git clean` or equivalent deletion.
 
 Inventory behavior matters:
@@ -133,9 +133,9 @@ Inventory behavior matters:
 
 `RunLauncher` is singleton `BackgroundService` and only Run scheduler:
 
-- Exactly one Run executes at a time; later submissions remain `Queued` in an in-memory channel.
-- Lifecycle is `Queued`, `Running`, then `Succeeded`, `Failed`, or `Canceled`. Startup changes orphaned `Running` records to `Interrupted` and re-enqueues persisted `Queued` records.
-- Canceling a queued Run marks it immediately. Canceling a running Run cancels remote execution; SSH transport sends SIGINT, waits 10 seconds, then sends SIGKILL through another connection.
+- The queue is the Mongo `runs` collection. Exactly one Run executes at a time: on the replica holding the `run-executor` lock, which claims the oldest `Queued` Run atomically.
+- Lifecycle is `Queued`, `Running`, then `Succeeded`, `Failed`, `Canceled`, or `Interrupted`. A replica acquiring `run-executor` marks any `Running` Run `Interrupted` (its executor died), then removes stale Run worktrees. A replica stopping mid-Run marks it `Interrupted` itself.
+- Canceling a queued Run marks it immediately (conditional update). Canceling a running Run on another replica sets `CancelRequested`, polled by the executor. Remote execution then stops: SSH transport sends SIGINT, waits 10 seconds, then sends SIGKILL through another connection.
 - Preparation failures are `Failed` and append a safe `[ansible-ui]` message to output.
 - Persist each output chunk before realtime notification. REST detail remains recovery source after reconnect or late join.
 
@@ -146,12 +146,21 @@ Do not introduce another execution path around `RunLauncher` or `RepositorySynch
 `DraftService` is singleton owner of Brouillons (Mongo `drafts` collection plus Rebond worktrees):
 
 - Brouillons live in a bare clone at `Drafts:Root/repo.git` with worktrees under `drafts/<id>` and `runs/<runId>`. Never place them inside, or operate them from, the authoritative clone.
-- Operations touching refs or index of that clone (create, status, commit, push, rebase, fetch, remove, Run worktrees) are serialized by one lock. File reads and writes stay lock-free so autosave never waits behind Git.
+- Operations touching refs or index of that clone (create, status, commit, push, rebase, fetch, remove, Run worktrees) are serialized by the `drafts` distributed lock. File reads and writes stay lock-free so autosave never waits behind Git.
 - Editing is limited to the Ansible directory. Validate every path with `RepositoryPath.Validate`; scripts also resolve symlinks and refuse anything outside it, symlinks as targets, and Ansible Vault files (read-only, never decrypted).
 - Writes carry the SHA-256 of the version they edit; a mismatch is 409, surfaced as an editor conflict. Content travels as base64 chunks below the 128 KiB shell argument limit.
 - Commits use the signed-in user as author and `Drafts:Committer*` as committer. Push never forces, except rebase with `--force-with-lease` after checking the remote branch holds no foreign commits. Rebase conflicts abort and leave resolution to the pull request.
 - First push opens the pull request through `IForge`. `DraftWatchService` fetches when the Révision distante moves and archives Brouillons whose pull request merged (branch deleted) or closed.
 - A Run de brouillon only executes a pushed commit with no pending edits. Only `Auth:EditorRole` holders reach `/api/drafts`; that role can run unreviewed code on every managed host.
+
+### Multiple replicas
+
+The API runs with several replicas (Kubernetes). Anything touching Rebond or ordering goes through `IDistributedLock` (`MongoDistributedLock`: lease documents in Mongo `locks`, 30 s TTL renewed every 10 s, expiry on the Mongo server clock). Names live in `LockNames`.
+
+- `repository` guards the authoritative clone, `drafts` the Brouillon clone, `run-executor` Run execution.
+- `RepositoryWatchService` and `DraftWatchService` derive from `LeaderBackgroundService`: one replica runs each loop, another takes over on shutdown or lease expiry.
+- A lost lease (`IDistributedLease.Lost`) stops what it protects: a Playbook fails rather than run while another replica may reset the clone.
+- Never add in-process state that must agree across replicas. Put it in Mongo or behind a lock.
 
 ### Realtime flow
 
@@ -163,6 +172,7 @@ SignalR hub is authenticated at `/hubs/runs`. Browser bearer token travels throu
 - `repositoryChanged`: broadcast newly published repository revision.
 - `draftChanged`: broadcast Brouillon creation, push, rebase, and closure (not autosaves).
 - Hub RPCs `WatchRun` and `UnwatchRun` manage per-Run output groups.
+- With `ConnectionStrings:Redis` set, the Redis backplane carries broadcasts and groups between replicas. The client connects with WebSockets and `skipNegotiation`, so no sticky sessions are needed. Notifications are best effort: failures are logged, never fail a Run.
 
 When changing event payloads, update backend notifier, frontend API types, query invalidation, and tests together.
 
@@ -206,6 +216,7 @@ Environment-specific values must stay out of source. Relevant sections:
 - `Auth`: required absolute HTTP(S) `Authority`, required `Audience`, `EditorRole` (default `ansible-ui-editor`)
 - `Cors:AllowedOrigins`
 - `ConnectionStrings:MongoDB`
+- `ConnectionStrings:Redis`: optional SignalR backplane, required with more than one replica; Sentinel through `serviceName=<master>`
 
 API loads normal ASP.NET configuration plus optional `appsettings.docker.json` and gitignored `appsettings.Local.json`. Prefer `back/AnsibleUi.Web/appsettings.Local.json` for local Rebond settings and environment variables or mounted secrets in deployment. Options validate at startup; keep new required options covered by startup validation tests.
 

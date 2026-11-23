@@ -10,9 +10,9 @@ namespace AnsibleUi.Web.Controllers;
 public sealed class RepositoryController(IRepositorySynchronizer synchronizer) : ControllerBase
 {
 	[HttpGet("status")]
-	public IActionResult GetStatus()
+	public async Task<IActionResult> GetStatus(CancellationToken ct)
 	{
-		return Ok(synchronizer.Status);
+		return Ok(await synchronizer.GetStatusAsync(ct));
 	}
 
 	[HttpPost("synchronize")]

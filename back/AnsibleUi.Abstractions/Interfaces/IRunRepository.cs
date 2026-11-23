@@ -18,9 +18,23 @@ public interface IRunRepository
 
 	Task SetRecapAsync(Guid id, IReadOnlyList<HostRecap> recap, CancellationToken ct = default);
 
-	/// <summary>Runs left Running by a previous backend instance — their real outcome is unknown.</summary>
-	Task<long> MarkRunningAsInterruptedAsync(CancellationToken ct = default);
+	/// <summary>Whether any Run is Queued or Running, i.e. whether the Run executor has anything to do.</summary>
+	Task<bool> HasPendingAsync(CancellationToken ct = default);
 
-	/// <summary>Queued runs, oldest first, to re-enqueue after a restart.</summary>
-	Task<IReadOnlyList<Run>> ListQueuedAsync(CancellationToken ct = default);
+	/// <summary>Atomically moves the oldest Queued Run to Running; null when none is queued.</summary>
+	Task<Run?> ClaimNextQueuedAsync(DateTime startedAt, CancellationToken ct = default);
+
+	/// <summary>Atomically moves a Queued Run to Canceled; false when it is not Queued (anymore).</summary>
+	Task<bool> CancelQueuedAsync(Guid id, DateTime finishedAt, CancellationToken ct = default);
+
+	/// <summary>Flags a Running Run for cancellation by whichever replica executes it; false when it is not Running.</summary>
+	Task<bool> RequestCancelAsync(Guid id, CancellationToken ct = default);
+
+	Task<bool> IsCancelRequestedAsync(Guid id, CancellationToken ct = default);
+
+	/// <summary>
+	///     Runs left Running by an executor that no longer holds the Run executor lock: their real
+	///     outcome is unknown. Marks them Interrupted, appends <paramref name="message" /> and returns them.
+	/// </summary>
+	Task<IReadOnlyList<Run>> InterruptRunningAsync(string message, DateTime finishedAt, CancellationToken ct = default);
 }

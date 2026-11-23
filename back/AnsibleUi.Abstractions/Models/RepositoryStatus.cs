@@ -8,4 +8,7 @@ public sealed record RepositoryStatus(
 	bool IsSynchronizing,
 	bool IsRunningPlaybook,
 	bool IsDegraded,
-	string? Error);
+	string? Error)
+{
+	public static RepositoryStatus Initial { get; } = new(null, null, null, null, false, false, false, null);
+}
