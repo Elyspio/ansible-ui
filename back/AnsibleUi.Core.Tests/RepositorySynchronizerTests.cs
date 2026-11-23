@@ -329,6 +329,63 @@ public sealed class RepositorySynchronizerTests
 	}
 
 	[Fact]
+	public async Task Replica_recreates_a_missing_clone_although_its_revision_is_published()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var gitRepository = new FakeGitRepository();
+		var ansibleRebond = new FakeAnsibleRebond();
+		var state = new InMemoryRepositoryStateStore();
+		var locks = new InMemoryDistributedLock();
+		await CreateSynchronizer(gitRepository, ansibleRebond, state, locks).SynchronizeAsync(ct);
+		gitRepository.MissingClone = true; // Rebond reprovisioned, MongoDB kept
+
+		var status = await CreateSynchronizer(gitRepository, ansibleRebond, state, locks).SynchronizeAsync(ct);
+
+		status.IsDegraded.ShouldBeFalse();
+		gitRepository.SynchronizeCalls.ShouldBe(2);
+		gitRepository.MissingClone.ShouldBeFalse();
+	}
+
+	[Fact]
+	public async Task Run_recreates_a_missing_clone()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var gitRepository = new FakeGitRepository();
+		var synchronizer = CreateSynchronizer(gitRepository, new FakeAnsibleRebond());
+		await synchronizer.GetSnapshotAsync(ct);
+		gitRepository.MissingClone = true;
+
+		await synchronizer.ExecutePlaybookAsync("playbooks/site.yml", new RunOptions(), null, _ => Task.CompletedTask, ct);
+
+		gitRepository.SynchronizeCalls.ShouldBe(2);
+	}
+
+	[Fact]
+	public async Task Facts_probed_under_a_lost_lease_are_dropped()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var ansibleRebond = new FakeAnsibleRebond
+		{
+			HostFacts = [new InventoryHostFacts("host-1", "reachable", "10.0.0.1", "Debian", "Debian", null, null)],
+			FactsStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+			FactsGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+		};
+		var locks = new InMemoryDistributedLock();
+		var synchronizer = CreateSynchronizer(new FakeGitRepository(), ansibleRebond, locks: locks);
+		await synchronizer.GetSnapshotAsync(ct);
+		var probe = synchronizer.GetInventoryAsync(ct);
+		await ansibleRebond.FactsStarted.Task;
+
+		locks.Expire(LockNames.Repository);
+		var inventory = await probe;
+
+		inventory.Hosts.ShouldAllBe(host => host.Status == "unknown");
+		ansibleRebond.FactsGate = null;
+		(await synchronizer.GetInventoryAsync(ct)).Hosts.Single().Status.ShouldBe("reachable");
+		ansibleRebond.FactsCalls.ShouldBe(2);
+	}
+
+	[Fact]
 	public async Task Stale_run_activity_of_a_dead_executor_is_cleared()
 	{
 		var ct = TestContext.Current.CancellationToken;
@@ -396,15 +453,19 @@ public sealed class RepositorySynchronizerTests
 		public Task SynchronizeAsync(CancellationToken ct = default)
 		{
 			SynchronizeCalls++;
+			MissingClone = false;
 			return Task.CompletedTask;
 		}
 
 		public Task<string> GetLocalRevisionAsync(CancellationToken ct = default) => Task.FromResult(RemoteRevision);
 		public bool HasTrackedChanges { get; set; }
-		public Task<bool> HasTrackedChangesAsync(CancellationToken ct = default) => Task.FromResult(HasTrackedChanges);
+		/// <summary>No clone on Rebond: no configuration, and its working tree cannot be inspected.</summary>
+		public bool MissingClone { get; set; }
+		public Task<bool> HasTrackedChangesAsync(CancellationToken ct = default) =>
+			MissingClone ? throw new InvalidOperationException("not a git repository") : Task.FromResult(HasTrackedChanges);
 		public bool HasExpectedRepositoryConfiguration { get; set; } = true;
 		public Task<bool> HasExpectedConfigurationAsync(CancellationToken ct = default) =>
-			Task.FromResult(HasExpectedRepositoryConfiguration);
+			Task.FromResult(HasExpectedRepositoryConfiguration && !MissingClone);
 	}
 
 	private sealed class FakeAnsibleRebond : IAnsibleRebond
@@ -415,6 +476,8 @@ public sealed class RepositorySynchronizerTests
 			new([], [new InventoryHost("host-1", null, null, null, [], "unknown", null, null, null)]);
 		public IReadOnlyList<InventoryHostFacts> HostFacts { get; set; } = [];
 		public int FactsCalls { get; private set; }
+		public TaskCompletionSource? FactsStarted { get; set; }
+		public TaskCompletionSource? FactsGate { get; set; }
 
 		public Task<IReadOnlyList<Playbook>> ListPlaybooksAsync(CancellationToken ct = default) =>
 			Task.FromResult<IReadOnlyList<Playbook>>([new("playbooks/site.yml", "site", "base")]);
@@ -425,10 +488,12 @@ public sealed class RepositorySynchronizerTests
 		public Task<InventoryValidation> ValidateInventoryAsync(string workingDirectory, CancellationToken ct = default) =>
 			throw new NotSupportedException();
 
-		public Task<IReadOnlyList<InventoryHostFacts>> GetInventoryHostFactsAsync(CancellationToken ct = default)
+		public async Task<IReadOnlyList<InventoryHostFacts>> GetInventoryHostFactsAsync(CancellationToken ct = default)
 		{
 			FactsCalls++;
-			return Task.FromResult(HostFacts);
+			FactsStarted?.TrySetResult();
+			if (FactsGate is not null) await FactsGate.Task.WaitAsync(ct);
+			return HostFacts;
 		}
 
 

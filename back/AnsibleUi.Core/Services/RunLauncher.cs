@@ -114,10 +114,19 @@ public sealed class RunLauncher(IServiceProvider services, IDistributedLock lock
 		if (lease is null) return; // another replica executes
 		await using (lease)
 		{
-			await RecoverAsync(scope.ServiceProvider, stoppingToken);
-			while (!lease.Lost.IsCancellationRequested && !stoppingToken.IsCancellationRequested &&
-			       await repository.ClaimNextQueuedAsync(DateTime.UtcNow, stoppingToken) is { } run)
-				await ExecuteRunAsync(run, scope.ServiceProvider, lease.Lost, stoppingToken);
+			// Once the lease is lost another replica executes: recovering or claiming would race it.
+			using var held = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, lease.Lost);
+			try
+			{
+				await RecoverAsync(scope.ServiceProvider, held.Token);
+				while (!held.IsCancellationRequested &&
+				       await repository.ClaimNextQueuedAsync(DateTime.UtcNow, held.Token) is { } run)
+					await ExecuteRunAsync(run, scope.ServiceProvider, lease.Lost, stoppingToken);
+			}
+			catch (OperationCanceledException) when (lease.Lost.IsCancellationRequested && !stoppingToken.IsCancellationRequested)
+			{
+				logger.LogWarning("Run executor lock lost; another replica takes over");
+			}
 		}
 	}
 

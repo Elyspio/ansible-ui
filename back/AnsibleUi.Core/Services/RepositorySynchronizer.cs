@@ -25,6 +25,7 @@ public sealed class RepositorySynchronizer(
 	private RepositorySnapshot? _snapshot;
 	private FactsCache? _factsCache;
 	private Task<RepositoryStatus>? _syncTask;
+	private bool _cloneVerified;
 
 	public Task<RepositoryStatus> GetStatusAsync(CancellationToken ct = default) => state.GetStatusAsync(ct);
 
@@ -57,7 +58,18 @@ public sealed class RepositorySynchronizer(
 				return StaleFactsOrStructure(snapshot);
 			await using (lease)
 			{
-				var facts = await ansibleRebond.GetInventoryHostFactsAsync(ct);
+				// A lost lease means another replica may reset the clone mid-probe: drop the results.
+				using var held = CancellationTokenSource.CreateLinkedTokenSource(ct, lease.Lost);
+				IReadOnlyList<InventoryHostFacts> facts;
+				try
+				{
+					facts = await ansibleRebond.GetInventoryHostFactsAsync(held.Token);
+				}
+				catch (OperationCanceledException) when (lease.Lost.IsCancellationRequested && !ct.IsCancellationRequested)
+				{
+					return StaleFactsOrStructure(snapshot);
+				}
+				if (lease.Lost.IsCancellationRequested) return StaleFactsOrStructure(snapshot);
 				var checkedAt = DateTimeOffset.UtcNow;
 				var byHost = facts.ToDictionary(fact => fact.Name, StringComparer.Ordinal);
 				var hosts = snapshot.Inventory.Hosts.Select(host =>
@@ -195,12 +207,17 @@ public sealed class RepositorySynchronizer(
 				LastCheckedAt = DateTimeOffset.UtcNow
 			}, notify: false);
 
-			if (await state.GetSnapshotRevisionAsync() != remoteRevision)
+			// The published revision outlives the clone (Rebond reprovisioned, path changed): this
+			// replica checks the clone once before trusting it.
+			if (await state.GetSnapshotRevisionAsync() != remoteRevision || !_cloneVerified)
 			{
 				await using var lease = await locks.AcquireAsync(LockNames.Repository);
 				// Another replica, or a Run, may have published it while this one waited.
 				if (await state.GetSnapshotRevisionAsync() != remoteRevision)
 					await RefreshSnapshotUnderLockAsync(remoteRevision, checkRemote: false, lease.Lost);
+				else if (!_cloneVerified)
+					await RefreshSnapshotUnderLockAsync(remoteRevision, checkRemote: true, lease.Lost);
+				_cloneVerified = true;
 			}
 
 			return await UpdateStatusAsync(status => status with { IsSynchronizing = false, IsDegraded = false, Error = null });
@@ -222,9 +239,10 @@ public sealed class RepositorySynchronizer(
 	private async Task RefreshSnapshotUnderLockAsync(string remoteRevision, bool checkRemote, CancellationToken ct)
 	{
 		var publishedRevision = await state.GetSnapshotRevisionAsync(ct);
+		// Configuration first: a missing clone has none, and inspecting its working tree would fail.
 		var mustReconcile = checkRemote &&
-			(await gitRepository.HasTrackedChangesAsync(ct) ||
-			 !await gitRepository.HasExpectedConfigurationAsync(ct));
+			(!await gitRepository.HasExpectedConfigurationAsync(ct) ||
+			 await gitRepository.HasTrackedChangesAsync(ct));
 		var synchronized = publishedRevision != remoteRevision || mustReconcile;
 		if (synchronized)
 			await gitRepository.SynchronizeAsync(ct);
