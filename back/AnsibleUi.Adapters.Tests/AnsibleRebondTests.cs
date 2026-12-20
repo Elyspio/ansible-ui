@@ -84,6 +84,16 @@ public sealed class AnsibleRebondTests
 	}
 
 	[Fact]
+	public async Task Plain_text_unreachable_is_counted_without_exposing_ssh_diagnostics()
+	{
+		var rebond = Create(new FakeCommands("web-1 | UNREACHABLE!: Task failed: private diagnostic"));
+		var facts = await rebond.GetInventoryHostFactsAsync(TestContext.Current.CancellationToken);
+
+		facts.Single().Status.ShouldBe("unreachable");
+		facts.Single().Error.ShouldBe("Host unreachable from the Rebond.");
+	}
+
+	[Fact]
 	public async Task Fact_probe_binds_dash_prefixed_ssh_options_to_avoid_conflict_with_oneline_flag()
 	{
 		var commands = new FakeCommands("");

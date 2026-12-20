@@ -122,10 +122,18 @@ public sealed partial class AnsibleRebond(
 		{
 			var separator = line.IndexOf(" | ", StringComparison.Ordinal);
 			var payloadStart = line.IndexOf(" => ", StringComparison.Ordinal);
-			if (separator <= 0 || payloadStart <= separator) continue;
+			if (separator <= 0) continue;
 
 			var host = line[..separator].Trim();
 			if (!SafeHostName().IsMatch(host)) continue;
+			// Ansible Core 2.20 can emit plain text instead of a JSON payload for SSH failures.
+			// Never forward the raw diagnostic, which may contain connection details.
+			if (line.AsSpan(separator + 3).StartsWith("UNREACHABLE!:", StringComparison.Ordinal))
+			{
+				facts.Add(new InventoryHostFacts(host, "unreachable", null, null, null, "Host unreachable from the Rebond.", null));
+				continue;
+			}
+			if (payloadStart < separator + 3) continue;
 			var result = line[(separator + 3)..payloadStart];
 			var payload = line[(payloadStart + 4)..];
 			if (result.StartsWith("UNREACHABLE", StringComparison.Ordinal))
