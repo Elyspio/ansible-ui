@@ -1,3 +1,4 @@
+import { isAxiosError } from "axios";
 import { useMemo, useState } from "react";
 import {
 	Alert,
@@ -73,7 +74,7 @@ function StatusDot({ status }: { status: InventoryHostStatus }) {
 
 export function InventoryPage() {
 	const theme = useTheme();
-	const inventory = useInventory();
+	const inventory = useInventory(true);
 	const repository = useRepositoryStatus();
 	const me = useMe();
 	const [adding, setAdding] = useState(false);
@@ -192,8 +193,23 @@ export function InventoryPage() {
 				)}
 			</Box>
 
+			{!inventory.error && inventory.data?.hosts.some((host) => !host.lastChecked) && (
+				<Alert severity="info" sx={{ mb: 2 }}>
+					{repository.data?.isRunningPlaybook
+						? "Host facts will load automatically after the current run."
+						: "Waiting for host facts from the Rebond. This view will update automatically."}
+				</Alert>
+			)}
 			{inventory.error && (
-				<Alert severity="error" sx={{ mb: 2 }}>
+				<Alert
+					severity="error"
+					sx={{ mb: 2 }}
+					action={
+						<Button color="inherit" onClick={() => void inventory.refetch()}>
+							Retry
+						</Button>
+					}
+				>
 					Could not load inventory: {inventory.error.message}
 				</Alert>
 			)}
@@ -683,11 +699,26 @@ function HostVars({ host }: { host: string }) {
 					<CircularProgress size={20} />
 				</Box>
 			)}
-			{vars.isError && (
-				<Alert severity="info" variant="outlined" sx={{ mt: 1.5 }}>
-					No vars.yml for this host (or it could not be read).
-				</Alert>
-			)}
+			{vars.isError &&
+				(isAxiosError(vars.error) && vars.error.response?.status === 404 ? (
+					<Alert severity="info" variant="outlined" sx={{ mt: 1.5 }}>
+						No published vars.yml for this host.
+					</Alert>
+				) : (
+					<Alert
+						severity="error"
+						variant="outlined"
+						sx={{ mt: 1.5 }}
+						action={
+							<Button color="inherit" onClick={() => void vars.refetch()}>
+								Retry
+							</Button>
+						}
+					>
+						Could not load host variables.
+					</Alert>
+				))}
+			{vars.data === "" && <Typography color="text.secondary">vars.yml is empty.</Typography>}
 			{vars.data && (
 				<Box
 					component="pre"

@@ -318,7 +318,6 @@ public sealed class DraftServiceTests
 		public Task<InventoryValidation> ValidateInventoryAsync(string workingDirectory, CancellationToken ct = default) =>
 			Task.FromResult(new InventoryValidation(true, null, [], [workingDirectory]));
 		public Task<IReadOnlyList<InventoryHostFacts>> GetInventoryHostFactsAsync(CancellationToken ct = default) => throw new NotSupportedException();
-		public Task<string?> GetHostVarsAsync(string host, CancellationToken ct = default) => throw new NotSupportedException();
 		public Task<int> ExecutePlaybookAsync(string playbook, RunOptions options, string? workingDirectory, Func<string, Task> onOutput, CancellationToken ct) =>
 			throw new NotSupportedException();
 	}

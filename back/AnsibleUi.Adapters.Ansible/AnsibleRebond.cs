@@ -2,7 +2,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using AnsibleUi.Abstractions;
-using AnsibleUi.Abstractions.Exceptions;
 using AnsibleUi.Abstractions.Interfaces;
 using AnsibleUi.Abstractions.Models;
 using Microsoft.Extensions.Options;
@@ -84,20 +83,12 @@ public sealed partial class AnsibleRebond(
 	{
 		const string factFilter = "ansible_os_family,ansible_distribution,ansible_default_ipv4,ansible_uptime_seconds";
 		var sshArgument = _options.AcceptNewSshHostKeys
-			? " --ssh-common-args '-o StrictHostKeyChecking=accept-new'"
+			? " --ssh-common-args='-o StrictHostKeyChecking=accept-new'"
 			: "";
 		var result = await commands.ExecuteAsync(
 			$"cd {PosixShell.Quote(_options.WorkingDirectory)} && ANSIBLE_NOCOLOR=1 ansible all -m setup -a {PosixShell.Quote($"filter={factFilter}")}{sshArgument} -o", ct);
 
 		return ParseHostFacts(result.StandardOutput);
-	}
-
-	public async Task<string?> GetHostVarsAsync(string host, CancellationToken ct = default)
-	{
-		if (!SafeHostName().IsMatch(host)) throw HttpException.BadRequest($"Invalid host name '{host}'");
-		var result = await commands.ExecuteAsync(
-			$"cd {PosixShell.Quote(_options.WorkingDirectory)} && cat inventory/host_vars/{PosixShell.Quote(host)}/vars.yml", ct);
-		return result.Succeeded ? result.StandardOutput : null;
 	}
 
 	public async Task<int> ExecutePlaybookAsync(string playbook, RunOptions options, string? workingDirectory, Func<string, Task> onOutput, CancellationToken ct)

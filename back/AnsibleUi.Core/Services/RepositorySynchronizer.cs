@@ -1,3 +1,4 @@
+using AnsibleUi.Abstractions.Exceptions;
 using AnsibleUi.Abstractions.Interfaces;
 using AnsibleUi.Abstractions.Models;
 using Microsoft.Extensions.Logging;
@@ -6,6 +7,7 @@ namespace AnsibleUi.Core.Services;
 
 public sealed class RepositorySynchronizer(
 	IGitRepository gitRepository,
+	IRepositoryFiles files,
 	IAnsibleRebond ansibleRebond,
 	IRealtimeNotifier notifier,
 	ILogger<RepositorySynchronizer> logger) : IRepositorySynchronizer
@@ -117,15 +119,19 @@ public sealed class RepositorySynchronizer(
 
 	public async Task<string?> GetHostVarsAsync(string host, CancellationToken ct = default)
 	{
-		await GetSnapshotAsync(ct);
-		await _repositoryLock.WaitAsync(ct);
+		if (host is "" or "." or ".." || host.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '_' or '-')))
+			throw HttpException.BadRequest("Invalid host name");
+
+		// Read the immutable published blob, even while a Run holds the working tree.
+		var snapshot = await GetSnapshotAsync(ct);
 		try
 		{
-			return await ansibleRebond.GetHostVarsAsync(host, ct);
+			var file = await files.ReadFileAsync(snapshot.Revision, $"inventory/host_vars/{host}/vars.yml", ct);
+			return file.Content ?? throw HttpException.BadGateway("Host variables are binary or too large to display.");
 		}
-		finally
+		catch (HttpException e) when (e.StatusCode == 404)
 		{
-			_repositoryLock.Release();
+			return null;
 		}
 	}
 
