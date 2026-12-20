@@ -1,0 +1,5 @@
+host: ""
+image: ""
+pullSecret: ""
+# Leave the existing SPA in charge until the first promotion.
+serveActive: false

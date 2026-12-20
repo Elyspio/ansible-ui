@@ -1,0 +1,23 @@
+{{- $host := required "Set host" .Values.host }}
+{{- $spa := "(!PathPrefix(`/api`) && !PathPrefix(`/hubs`) && !Path(`/conf.js`))" }}
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  entryPoints: [websecure]
+  routes:
+    - kind: Rule
+      match: Host(`{{ $host }}`) && (Path(`/__preview`) || Path(`/__active`) || ({{ $spa }} && HeaderRegexp(`Cookie`, `(^|; *)__Host-ansible-preview=1(;|$)`)))
+      priority: 210
+      services:
+        - name: {{ .Release.Name }}-preview
+          port: 80
+    {{- if .Values.serveActive }}
+    - kind: Rule
+      match: Host(`{{ $host }}`) && {{ $spa }}
+      priority: 200
+      services:
+        - name: {{ .Release.Name }}-active
+          port: 80
+    {{- end }}
