@@ -154,7 +154,8 @@ def request(path, body=None, sub="operator"):
             "Authorization": "Bearer " + jwt(sub),
         },
     )
-    return json.load(urllib.request.urlopen(req, timeout=4))
+    with urllib.request.urlopen(req, timeout=4) as response:
+        return None if response.status == 204 else json.load(response)
 
 
 web = api()
@@ -189,3 +190,25 @@ for i in range(32):
 print(state["status"], state["recap"], "runner-ok" in str(state["output"]), flush=True)
 assert restarted and state["status"] == "Succeeded" and state["recap"]
 assert "".join(state["output"]).count("runner-ok") == 1
+
+
+def wait_status(run_id, expected):
+    for _ in range(80):
+        time.sleep(0.25)
+        current = request("runs/" + run_id)
+        if current["status"] == expected:
+            return
+    raise AssertionError((expected, current["status"]))
+
+
+cancel = request("runs", {"playbook": "playbooks/lab.yml"})
+wait_status(cancel["id"], "Running")
+request("runs/" + cancel["id"] + "/cancel", {})
+wait_status(cancel["id"], "Canceled")
+stopped = request("runs", {"playbook": "playbooks/lab.yml"})
+wait_status(stopped["id"], "Running")
+worker.terminate()
+worker.wait(timeout=20)
+worker = subprocess.Popen(["dotnet", "/lab/runner/AnsibleUi.Runner.dll", "config.json"])
+wait_status(stopped["id"], "Interrupted")
+print("Cancellation and runner restart passed", flush=True)

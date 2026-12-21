@@ -31,13 +31,33 @@ Match Issuer, Subject and Audience in the local config. Pin the full reviewed Gi
 2. Remove the cluster SSH key on the Rebond, close existing connections and delete the SSH and Forge credentials from deployment configuration. Deny new cluster connections to the Rebond. Check human recovery access.
 3. Deploy the new API and frontend. Install the unit, reload systemd and start it on a lab target. Validate the status, published inventory, cancellation and logs before enabling production playbooks.
 4. Retain the SQLite database across restarts. It stores consumed IDs and unacknowledged output. A crash marks unfinished local work Interrupted. Review remote side effects before repeating. Never clone the worker with its identity or roll back its journal. If the journal is lost, stop the service, invalidate outstanding jobs by rotating audience and credentials, and reconcile manually.
-5. The runner polls over HTTPS, publishes tracked files and filtered facts, and resumes delivery after API outages. Review every tracked file for secrets. Vault ciphertext is omitted for detected Vault files. Use Ansible no_log on sensitive tasks. The runner caps output at two million characters. Keep the serialized snapshot below the MongoDB 16 MiB document limit. Updates to the external Helm chart, DNS, CA trust and firewall are separate deployment operations.
+5. The runner polls over HTTPS, publishes tracked files and filtered facts, and resumes delivery after API outages. Review every tracked file for secrets. Vault ciphertext is omitted for detected Vault files. Use Ansible no_log on sensitive tasks. The runner caps output at two million characters. The API rejects serialized publications larger than 15 MiB before the MongoDB document limit. Updates to the external Helm chart, DNS, CA trust and firewall are separate deployment operations.
 
-The API signs the exact JSON bytes of a 30-minute manifest. This protects the worker against a database-only writer. It cannot prove a human approved the command if the API signing key is compromised. Keycloak passkey login and optional per-Run WebAuthn approval are distinct. See the [design](../../docs/runner-prive.md).
+All human endpoints and SignalR require the configured operator, including inventory and history. Restart the API replicas after rotating credentials. The API signs the exact JSON bytes of a manifest valid for 30 minutes by default. Runner__LifetimeMinutes accepts 1 to 60. Time in the queue counts toward expiration. Review and resubmit expired work. This protects the worker against a database-only writer. It cannot prove a human approved the command if the API signing key is compromised. Keycloak passkey login and optional per-Run WebAuthn approval are distinct. See the [design](../../docs/runner-prive.md).
+
+## Recover a stranded reservation
+
+A stale contact alone cannot establish that Ansible stopped. First isolate the old worker, disable automatic restarts and confirm no playbook or remote task remains active. Prefer restoring the original journal and letting the worker deliver its result. If that is impossible, back up MongoDB and record the affected Run and Attempt. Rotate the audience before replacing a lost journal. In mongosh select the application database and inspect the active document.
+
+```js
+db.runner_runs_v2.find({active:true}, {attempt:1,status:1,lastContact:1,playbook:1})
+```
+
+After verifying the exact IDs and stopping all workers, release only the reviewed attempt. A zero match requires fresh investigation.
+
+```js
+db.runner_runs_v2.updateOne(
+  {_id:UUID("<run-id>"), attempt:UUID("<attempt-id>"), active:true,
+   status:{$in:["Queued","Running"]}, lastContact:{$lt:new Date(Date.now()-300000)}},
+  {$set:{active:false,status:"Interrupted",exitCode:-3,finishedAt:new Date()}}
+)
+```
+
+Check the remote effects before submitting replacement work. Restart a single worker. Never reset a consumed ID to Queued.
 
 ## Isolated restart test
 
-Run from the repository root with Docker and the .NET 11 SDK. Use a clean checkout without local appsettings or credentials. The test uses an ephemeral issuer and keys, an isolated MongoDB container, a local Git repository and a real localhost playbook. It kills the API during execution, then verifies delivery of the final recap after recovery.
+Run from the repository root with Docker and the .NET 11 SDK. Use a clean checkout without local appsettings or credentials. The test uses an ephemeral issuer and keys, an isolated MongoDB container, a local Git repository and a real localhost playbook. It kills the API during execution, then verifies delivery of the final recap after recovery. It also checks user cancellation and SIGTERM followed by worker recovery.
 
 ```bash
 set -eu

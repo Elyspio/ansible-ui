@@ -39,6 +39,8 @@ public sealed class Journal : IDisposable
 	public void Append(Guid id, int seq, string text) =>
 		Execute("INSERT INTO logs VALUES(@p0,@p1,@p2)", id, seq, text);
 
+	public void InterruptOrphans() => Execute("UPDATE jobs SET exit=-3 WHERE exit IS NULL");
+
 	public void Finish(Guid id, int exit) => Execute("UPDATE jobs SET exit=@p1 WHERE id=@p0", id, exit);
 
 	public void Acknowledge(Guid id) =>
@@ -51,14 +53,25 @@ public sealed class Journal : IDisposable
 			using var cmd = _db.CreateCommand();
 			cmd.CommandText = """
 				SELECT jobs.id, attempt, chunk, exit FROM jobs LEFT JOIN logs
-				ON jobs.id=logs.id AND logs.seq=@seq WHERE done=0 LIMIT 1
+				ON jobs.id=logs.id AND logs.seq>=@seq WHERE done=0 ORDER BY logs.seq LIMIT 512
 				""";
 			cmd.Parameters.AddWithValue("@seq", sequence);
 			using var reader = cmd.ExecuteReader();
 			if (!reader.Read()) return null;
 			var text = reader.IsDBNull(2) ? null : reader.GetString(2);
-			return new(reader.GetGuid(0), reader.GetGuid(1), sequence, text,
-				text is null && !reader.IsDBNull(3) ? reader.GetInt32(3) : null);
+			var id = reader.GetGuid(0);
+			var attempt = reader.GetGuid(1);
+			if (text is null) return new(id, attempt, sequence, ExitCode: reader.IsDBNull(3) ? null : reader.GetInt32(3));
+			var bytes = System.Text.Encoding.UTF8.GetByteCount(text);
+			List<string>? rest = null;
+			while (bytes < 65536 && reader.Read())
+			{
+				var line = reader.GetString(2);
+				bytes += System.Text.Encoding.UTF8.GetByteCount(line);
+				if (bytes > 65536) break;
+				(rest ??= []).Add(line);
+			}
+			return new(id, attempt, sequence, text, Rest: rest);
 		}
 	}
 

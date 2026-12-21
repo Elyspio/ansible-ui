@@ -1,3 +1,4 @@
+using AnsibleUi.Web.Runner;
 using AnsibleUi.Adapters.MongoDB.Injections;
 using AnsibleUi.ServiceDefaults;
 using AnsibleUi.Sockets.Hubs;
@@ -18,11 +19,7 @@ builder.AddServiceDefaults();
 
 builder.Services.AddAnsibleUiDb(builder.Configuration);
 builder.Services.AddAnsibleUiSockets(builder.Configuration);
-builder.Services.AddSingleton<AnsibleUi.Web.Runner.RunnerStore>();
-builder.Services.AddSingleton<AnsibleUi.Abstractions.Interfaces.IRepositorySynchronizer>(sp => sp.GetRequiredService<AnsibleUi.Web.Runner.RunnerStore>());
-builder.Services.AddSingleton<AnsibleUi.Abstractions.Interfaces.IRepositoryFiles>(sp => sp.GetRequiredService<AnsibleUi.Web.Runner.RunnerStore>());
-builder.Services.AddSingleton<AnsibleUi.Core.Services.RunLauncher>();
-builder.Services.AddSingleton<AnsibleUi.Web.Runner.IJobSigner, AnsibleUi.Web.Runner.JobSigner>();
+builder.Services.AddAnsibleUiRunnerApi(builder.Configuration);
 builder.Services.AddAnsibleUiAuth(builder.Configuration);
 
 // Serialize enums (e.g. RunStatus) as their names, not ints, so REST payloads match the

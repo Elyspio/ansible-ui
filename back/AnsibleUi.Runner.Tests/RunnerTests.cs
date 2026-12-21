@@ -1,10 +1,11 @@
+using Microsoft.Extensions.Configuration;
 using System.Security.Cryptography;
 using AnsibleUi.Abstractions.Models;
 using AnsibleUi.Runner;
 using Shouldly;
 using Xunit;
 
-namespace AnsibleUi.Core.Tests;
+namespace AnsibleUi.Runner.Tests;
 
 public sealed class RunnerTests
 {
@@ -44,6 +45,40 @@ public sealed class RunnerTests
 			recovered.Acknowledge(id);
 			recovered.Next(0).ShouldBeNull();
 			recovered.Begin(id, Guid.NewGuid()).ShouldBeFalse();
+		}
+		finally { folder.Delete(true); }
+	}
+
+	[Fact]
+	public void Pending_output_is_batched_and_an_orphan_finishes_without_a_restart()
+	{
+		using var journal = new Journal(":memory:");
+		var id = Guid.NewGuid();
+		journal.Begin(id, Guid.NewGuid()).ShouldBeTrue();
+		for (var i = 0; i < 128; i++) journal.Append(id, i, new string('x', 1024));
+		journal.InterruptOrphans();
+		journal.Next(0)!.Rest!.Count.ShouldBe(63);
+		journal.Next(64)!.Rest!.Count.ShouldBe(63);
+		journal.Next(128)!.ExitCode.ShouldBe(-3);
+	}
+
+	[Fact]
+	public void Local_policy_rejects_traversal_missing_limits_and_diff()
+	{
+		var folder = Directory.CreateTempSubdirectory();
+		try
+		{
+			folder.CreateSubdirectory("playbooks");
+			const string path = "playbooks/test.yml";
+			File.WriteAllText(Path.Combine(folder.FullName, path), "");
+			var config = new ConfigurationManager { ["AllowedPlaybooks:0"] = path };
+			var job = new Manifest(Guid.NewGuid(), "lab", "issuer", "operator", "revision", path, new(), DateTimeOffset.UtcNow.AddMinutes(2));
+			Should.Throw<InvalidDataException>(() => Execution.Prepare(job, config, folder.FullName));
+			config["AllowedLimits:0"] = "";
+			Execution.Prepare(job, config, folder.FullName).ArgumentList.Single().ShouldBe(path);
+			Should.Throw<InvalidDataException>(() => Execution.Prepare(job with { Options = new() { Diff = true } }, config, folder.FullName));
+			config["AllowedPlaybooks:1"] = "playbooks/../test.yml";
+			Should.Throw<InvalidDataException>(() => Execution.Prepare(job with { Playbook = "playbooks/../test.yml" }, config, folder.FullName));
 		}
 		finally { folder.Delete(true); }
 	}

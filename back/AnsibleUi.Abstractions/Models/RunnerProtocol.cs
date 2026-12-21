@@ -28,6 +28,6 @@ public sealed record SignedJob(byte[] Payload, byte[] Signature)
 }
 
 public sealed record Assignment(Guid Id, Guid Attempt, SignedJob Job);
-public sealed record Progress(Guid Id, Guid Attempt, int Sequence, string? Output = null, int? ExitCode = null);
-public sealed record Receipt(bool Cancel, bool Finished, int Next);
+public sealed record Progress(Guid Id, Guid Attempt, int Sequence, string? Output = null, int? ExitCode = null, bool Start = false, bool Abort = false, List<string>? Rest = null);
+public sealed record Receipt(bool Cancel, bool Finished, int Next, bool Started = false);
 public sealed record Publication(RepositorySnapshot Snapshot, List<RepositoryFile> Files);

@@ -40,7 +40,11 @@ coordinate through MongoDB (Run queue and repository state) and Redis (SignalR b
 `ConnectionStrings:Redis`). Configure the separate runner and its signing credentials to enable execution. Sign in with `user` / `password`. Standalone `pnpm dev` does not provide
 an authenticated application.
 
-Run Docker-backed Keycloak browser tests separately after installing Playwright Chromium:
+### Local worker
+
+AppHost creates development-only signing material and a token under the current user's LocalApplicationData directory in `ansible-ui/dev`. Use a disposable Linux environment with a localhost-only inventory. Follow [runner setup](deploy/runner/README.md) using the generated `public.pem` and `token`. Keep `sign.pem` on the API side. Set Audience to `local-dev`, Issuer to `http://localhost:8080/realms/ansible-ui` and Subject to the imported user ID in the realm file. Use the local API endpoint from Aspire with `/api/runner/` appended. Plain HTTP is supported on loopback only. Configure the Git checkout, reviewed SHA, journal and allowlists before starting the runner. For a self-contained alternative use the isolated Docker test in the setup guide.
+
+The solution includes Docker-backed Keycloak browser tests. Build the solution and install Playwright Chromium before testing. To run just the integration suite use
 
 ```bash
 cd back/AnsibleUi.E2E

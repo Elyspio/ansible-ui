@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using AnsibleUi.Abstractions;
@@ -40,26 +39,6 @@ public sealed partial class AnsibleRebond(
 			null)).ToList());
 	}
 
-	public async Task<InventoryValidation> ValidateInventoryAsync(string workingDirectory, CancellationToken ct = default)
-	{
-		// By default ansible-inventory only warns about a source it cannot parse and lists an empty inventory.
-		var result = await commands.ExecuteAsync(
-			$"cd {PosixShell.Quote(workingDirectory)} && ANSIBLE_NOCOLOR=1 ANSIBLE_INVENTORY_UNPARSED_FAILED=True " +
-			"ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED=True ansible-inventory --list", ct);
-		// Parser diagnostics can quote inventory variables or decrypted plugin values.
-		if (!result.Succeeded) return new InventoryValidation(false,
-			"Ansible could not parse the draft inventory. Check its inventory files and ansible.cfg.", [], []);
-		try
-		{
-			var (groups, hosts) = ParseInventory(result.StandardOutput);
-			return new InventoryValidation(true, null, groups, hosts);
-		}
-		catch (JsonException)
-		{
-			return new InventoryValidation(false, "ansible-inventory returned malformed output.", [], []);
-		}
-	}
-
 	/// <summary>Groups and host names only: <c>_meta.hostvars</c> may hold decrypted vault values and is dropped here.</summary>
 	private static (IReadOnlyList<InventoryGroup> Groups, IReadOnlyList<string> Hosts) ParseInventory(string output)
 	{
@@ -89,19 +68,6 @@ public sealed partial class AnsibleRebond(
 			$"cd {PosixShell.Quote(_options.WorkingDirectory)} && ANSIBLE_NOCOLOR=1 ansible all -m setup -a {PosixShell.Quote($"filter={factFilter}")}{sshArgument} -o", ct);
 
 		return ParseHostFacts(result.StandardOutput);
-	}
-
-	public async Task<int> ExecutePlaybookAsync(string playbook, RunOptions options, string? workingDirectory, Func<string, Task> onOutput, CancellationToken ct)
-	{
-		var arguments = new StringBuilder($"ansible-playbook {PosixShell.Quote(playbook)}");
-		if (!string.IsNullOrWhiteSpace(options.Limit)) arguments.Append($" --limit {PosixShell.Quote(options.Limit)}");
-		if (options.Check) arguments.Append(" --check");
-		if (options.Diff) arguments.Append(" --diff");
-		if (_options.AcceptNewSshHostKeys)
-			arguments.Append(" --ssh-common-args '-o StrictHostKeyChecking=accept-new'");
-		var result = await commands.ExecuteStreamingAsync(
-			$"cd {PosixShell.Quote(workingDirectory ?? _options.WorkingDirectory)} && exec env ANSIBLE_FORCE_COLOR=True {arguments} 2>&1", onOutput, ct);
-		return result.ExitCode;
 	}
 
 	private static void RequireSuccess(RemoteCommandResult result, string message)

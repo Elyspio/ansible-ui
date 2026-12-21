@@ -37,7 +37,5 @@ public sealed class GitRepositoryTests
 			Scripts.Add(script);
 			return Task.FromResult(new RemoteCommandResult("", "", 0));
 		}
-		public Task<RemoteCommandResult> ExecuteStreamingAsync(string script, Func<string, Task> onOutput, CancellationToken ct = default) =>
-			throw new NotSupportedException();
 	}
 }

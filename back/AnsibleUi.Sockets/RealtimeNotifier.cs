@@ -12,9 +12,9 @@ namespace AnsibleUi.Sockets;
 /// </summary>
 public sealed class RealtimeNotifier(IHubContext<RunHub> hub, ILogger<RealtimeNotifier> logger) : IRealtimeNotifier
 {
-	public Task RunOutputAsync(Guid runId, string chunk)
+	public Task RunOutputAsync(Guid runId, string chunk, int sequence = -1, int count = 1)
 	{
-		return SendAsync("runOutput", hub.Clients.Group(RunHub.GroupName(runId)), runId, chunk);
+		return SendAsync("runOutput", hub.Clients.Group(RunHub.GroupName(runId)), runId, chunk, sequence, count);
 	}
 
 	public Task RunChangedAsync(Run run)

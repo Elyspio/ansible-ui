@@ -40,7 +40,23 @@ var api = builder.AddDotnetProject("api", "../AnsibleUi.Web/AnsibleUi.Web.csproj
 	.WithEnvironment("Auth__Authority", authority)
 	.WithEnvironment("Auth__Audience", clientId);
 
-api.WithEnvironment("Runner__Subject", "9901bdf4-5c0e-41c5-918f-59a362a05173");
+// Keep local development credentials outside the checkout and the Aspire dashboard.
+var trust = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ansible-ui", "dev");
+if (OperatingSystem.IsWindows()) Directory.CreateDirectory(trust);
+else Directory.CreateDirectory(trust, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+var pem = Path.Combine(trust, "sign.pem");
+var token = Path.Combine(trust, "token");
+if (!File.Exists(pem))
+{
+	using var key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+	File.WriteAllText(pem, key.ExportPkcs8PrivateKeyPem());
+	File.WriteAllText(Path.Combine(trust, "public.pem"), key.ExportSubjectPublicKeyInfoPem());
+}
+if (!File.Exists(token)) File.WriteAllText(token, Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)));
+api.WithEnvironment("Runner__Audience", "local-dev")
+	.WithEnvironment("Runner__SigningKeyPath", pem)
+	.WithEnvironment("Runner__TokenSha256", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(token))))
+	.WithEnvironment("Runner__Subject", "9901bdf4-5c0e-41c5-918f-59a362a05173");
 
 // Vite front (Vite+). In dev the Vite proxy routes /api and /hubs to the API.
 // The endpoint is pinned on 5173 and un-proxied: stable OIDC origin + working HMR websocket.

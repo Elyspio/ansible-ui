@@ -36,12 +36,13 @@ public static class AuthModule
 				};
 			});
 
+		var runner = config.GetSection("Runner").Get<Runner.RunnerOptions>() ?? new();
 		services.AddAuthorization(options =>
 		{
 			options.DefaultPolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder().RequireAuthenticatedUser().RequireAssertion(context =>
-				!string.IsNullOrWhiteSpace(config["Runner:Subject"]) &&
+				!string.IsNullOrWhiteSpace(runner.Subject) &&
 				(context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ??
-				 context.User.FindFirst("sub")?.Value) == config["Runner:Subject"]).Build();
+				 context.User.FindFirst("sub")?.Value) == runner.Subject).Build();
 		});
 		return services;
 	}

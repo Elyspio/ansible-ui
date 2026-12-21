@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link as RouterLink, useParams } from "react-router";
 import {
 	Alert,
@@ -32,19 +32,8 @@ export function RunPage() {
 	const { data: run, isPending, error } = useRun(id);
 	const cancel = useCancelRun();
 
-	// Streamed chunks accumulate on top of the first REST snapshot; once the run is
-	// terminal, the refetched document (authoritative full log) replaces both.
-	const [chunks, setChunks] = useState<string[]>([]);
-	const snapshotRef = useRef<string | null>(null);
-	useEffect(() => {
-		snapshotRef.current = null;
-		setChunks([]);
-	}, [id]);
-	if (run && snapshotRef.current === null) snapshotRef.current = (run.output ?? []).join("");
-
-	const onChunk = useCallback((chunk: string) => setChunks((prev) => [...prev, chunk]), []);
 	const active = run?.status === "Queued" || run?.status === "Running";
-	useRunStream(active ? id : undefined, onChunk);
+	useRunStream(active ? id : undefined);
 
 	// Live duration while running.
 	const [, forceTick] = useState(0);
@@ -54,10 +43,7 @@ export function RunPage() {
 		return () => clearInterval(timer);
 	}, [run?.status]);
 
-	const text = useMemo(() => {
-		if (run && !active) return (run.output ?? []).join("");
-		return (snapshotRef.current ?? "") + chunks.join("");
-	}, [run, active, chunks]);
+	const text = (run?.output ?? []).join("");
 
 	if (error)
 		return (

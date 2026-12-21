@@ -6,5 +6,4 @@ namespace AnsibleUi.Abstractions.Interfaces;
 public interface IRemoteCommandExecutor
 {
 	Task<RemoteCommandResult> ExecuteAsync(string script, CancellationToken ct = default);
-	Task<RemoteCommandResult> ExecuteStreamingAsync(string script, Func<string, Task> onOutput, CancellationToken ct = default);
 }

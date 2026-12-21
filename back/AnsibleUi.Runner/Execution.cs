@@ -10,12 +10,15 @@ public static class Execution
 	{
 		var path = job.Playbook;
 		if (!Playbook.IsPlaybookPath(path) || path.Split('/').Any(s => s is "." or ".." or "") ||
-		    path.Contains('\\') || !config.GetSection("AllowedPlaybooks").Get<string[]>()!.Contains(path))
+		    path.Contains('\\') || !(config.GetSection("AllowedPlaybooks").Get<string[]>() ?? []).Contains(path))
 			throw new InvalidDataException("Playbook not allowed");
 		var file = new FileInfo(Path.Combine(directory, path));
 		if (!file.Exists || file.LinkTarget != null) throw new InvalidDataException("Invalid file");
 		for (var parent = file.Directory; parent != null; parent = parent.Parent)
+		{
 			if (parent.LinkTarget != null) throw new InvalidDataException("Symlink in playbook path");
+			if (parent.FullName == Path.GetFullPath(config["GitRepository:Path"] ?? directory)) break;
+		}
 
 		var info = new ProcessStartInfo("ansible-playbook")
 		{

@@ -1,5 +1,9 @@
 # Runner privé sur le Rebond
 
+## État de la livraison
+
+Le [guide d’exploitation](../deploy/runner/README.md) décrit le contrat livré. Les sections de conception ci-dessous incluent des évolutions possibles. L’accès humain est limité au même opérateur Keycloak pour la lecture et les actions. Une coupure de l’API laisse le playbook tourner. L’arrêt du service interrompt la tentative et le journal permet de remonter son état au redémarrage. Une unité systemd autonome par tentative reste à étudier. Le runner lance ansible-playbook avec ArgumentList. Les adaptateurs Git et inventaire conservent leurs scripts POSIX locaux. Le protocole HTTP ne transporte aucune commande shell.
+
 Implémentation basée sur multi-replica. Un opérateur, un Rebond, un Run actif. Le Rebond ouvre les connexions HTTPS vers l’API. Kubernetes ne détient aucune clé SSH du Rebond. Garder la console et le SSH humain de secours.
 
 ## État livré

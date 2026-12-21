@@ -20,12 +20,11 @@ public sealed class RunRepeatTests
 		var source = Original(false);
 		var repository = new FakeRepository(source);
 		var notifier = new FakeNotifier();
-		using var services = new ServiceCollection().AddSingleton<IRunRepository>(repository)
-			.AddSingleton<IRealtimeNotifier>(notifier).BuildServiceProvider();
-		using var launcher = new RunLauncher(services, new UnusedLocks(), NullLogger<RunLauncher>.Instance);
+		var launcher = new RunLauncher(repository, notifier);
 		var controller = Controller(repository, launcher);
 
-		var result = (await controller.Repeat(source.Id, TestContext.Current.CancellationToken)).ShouldBeOfType<CreatedAtActionResult>();
+		(await controller.Repeat(source.Id, new(source.Playbook, null, false, false), TestContext.Current.CancellationToken)).ShouldBeOfType<ConflictObjectResult>();
+		var result = (await controller.Repeat(source.Id, new("playbooks/web.yml", "web:&prod:!maintenance", true, true), TestContext.Current.CancellationToken)).ShouldBeOfType<CreatedAtActionResult>();
 		var repeated = result.Value.ShouldBeOfType<Run>();
 
 		repeated.Id.ShouldNotBe(source.Id);
@@ -50,10 +49,9 @@ public sealed class RunRepeatTests
 	{
 		var source = Original(draftRun: true);
 		var repository = new FakeRepository(source);
-		using var services = new ServiceCollection().BuildServiceProvider();
-		using var launcher = new RunLauncher(services, new UnusedLocks(), NullLogger<RunLauncher>.Instance);
+		var launcher = new RunLauncher(repository, new FakeNotifier());
 
-		(await Controller(repository, launcher).Repeat(source.Id, TestContext.Current.CancellationToken)).ShouldBeOfType<ForbidResult>();
+		(await Controller(repository, launcher).Repeat(source.Id, new("playbooks/web.yml", "web:&prod:!maintenance", true, true), TestContext.Current.CancellationToken)).ShouldBeOfType<ForbidResult>();
 
 		repository.Inserted.ShouldBeEmpty();
 	}
@@ -62,10 +60,9 @@ public sealed class RunRepeatTests
 	public async Task Repeat_of_a_missing_run_returns_not_found()
 	{
 		var repository = new FakeRepository(null);
-		using var services = new ServiceCollection().BuildServiceProvider();
-		using var launcher = new RunLauncher(services, new UnusedLocks(), NullLogger<RunLauncher>.Instance);
+		var launcher = new RunLauncher(repository, new FakeNotifier());
 
-		(await Controller(repository, launcher).Repeat(Guid.NewGuid(), TestContext.Current.CancellationToken)).ShouldBeOfType<NotFoundResult>();
+		(await Controller(repository, launcher).Repeat(Guid.NewGuid(), new("playbooks/web.yml", "web:&prod:!maintenance", true, true), TestContext.Current.CancellationToken)).ShouldBeOfType<NotFoundResult>();
 
 		repository.Inserted.ShouldBeEmpty();
 	}
@@ -115,17 +112,11 @@ public sealed class RunRepeatTests
 		public Task<IReadOnlyList<Run>> InterruptRunningAsync(string message, DateTime finishedAt, CancellationToken ct = default) => throw new NotSupportedException();
 	}
 
-	/// <summary>Submitting never locks: only the executor loop, not started here, does.</summary>
-	private sealed class UnusedLocks : IDistributedLock
-	{
-		public Task<IDistributedLease?> TryAcquireAsync(string name, TimeSpan wait, CancellationToken ct = default) => throw new NotSupportedException();
-	}
-
 	private sealed class FakeNotifier : IRealtimeNotifier
 	{
 		public List<Run> Changed { get; } = [];
 		public Task RunChangedAsync(Run run) { Changed.Add(run); return Task.CompletedTask; }
-		public Task RunOutputAsync(Guid runId, string chunk) => throw new NotSupportedException();
+		public Task RunOutputAsync(Guid runId, string chunk, int sequence = -1, int count = 1) => throw new NotSupportedException();
 		public Task RepositoryChangedAsync(RepositoryStatus status) => throw new NotSupportedException();
 		public Task RepositoryStatusChangedAsync(RepositoryStatus status) => throw new NotSupportedException();
 	}

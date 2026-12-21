@@ -6,7 +6,7 @@ namespace AnsibleUi.Abstractions.Interfaces;
 public interface IRealtimeNotifier
 {
 	/// <summary>New output chunk for a run — sent to clients watching that run.</summary>
-	Task RunOutputAsync(Guid runId, string chunk);
+	Task RunOutputAsync(Guid runId, string chunk, int sequence = -1, int count = 1);
 
 	/// <summary>Status transition (Queued→Running→terminal) — broadcast, so lists refresh everywhere.</summary>
 	Task RunChangedAsync(Run run);

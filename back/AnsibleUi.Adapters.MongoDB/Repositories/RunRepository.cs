@@ -7,7 +7,8 @@ namespace AnsibleUi.Adapters.MongoDB.Repositories;
 public sealed class RunRepository(IMongoDatabase database) : IRunRepository
 {
 	private readonly IMongoCollection<Run> _history = database.GetCollection<Run>("runs");
-	private readonly IMongoCollection<Run> _runs = database.GetCollection<Run>("runner_runs_v2");
+	internal const string CollectionName = "runner_runs_v2";
+	private readonly IMongoCollection<Run> _runs = database.GetCollection<Run>(CollectionName);
 
 	public Task InsertAsync(Run run, CancellationToken ct = default)
 	{
@@ -22,7 +23,7 @@ public sealed class RunRepository(IMongoDatabase database) : IRunRepository
 	public async Task<IReadOnlyList<Run>> ListAsync(int skip, int take, CancellationToken ct = default)
 	{
 		return await _runs.Aggregate().UnionWith(_history)
-			.SortByDescending(r => r.CreatedAt)
+			.SortByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id)
 			.Skip(skip)
 			.Limit(take)
 			.Project<Run>(Builders<Run>.Projection.Exclude(r => r.Output))

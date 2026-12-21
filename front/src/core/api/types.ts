@@ -30,6 +30,7 @@ export interface Run {
 	exitCode: number | null;
 	/** Present on the detail endpoint only; history lists omit it. */
 	output?: string[];
+	nextSequence?: number;
 	recap: HostRecap[];
 }
 
@@ -43,14 +44,6 @@ export interface InventoryGroup {
 	name: string;
 	hosts: string[];
 	children: string[];
-}
-
-/** Inventory of a Brouillon as Ansible parses it; mirrors InventoryValidation. Never carries vars. */
-export interface InventoryValidation {
-	valid: boolean;
-	error: string | null;
-	groups: InventoryGroup[];
-	hosts: string[];
 }
 
 export interface Inventory {

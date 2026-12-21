@@ -61,8 +61,5 @@ public sealed class RepositoryFilesTests
 			LastScript = script;
 			return Task.FromResult(new RemoteCommandResult(output, "", 0));
 		}
-
-		public Task<RemoteCommandResult> ExecuteStreamingAsync(string script, Func<string, Task> onOutput, CancellationToken ct = default) =>
-			throw new NotSupportedException();
 	}
 }

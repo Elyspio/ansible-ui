@@ -21,7 +21,7 @@ export function RunAgainButton({ run }: { run: Run }) {
 					loading={repeat.isPending}
 					onClick={() => {
 						if (repeat.isPending) return;
-						repeat.mutate(run.id, {
+						repeat.mutate(run, {
 							onSuccess: (created) => void navigate(`/runs/${created.id}`),
 							onError: (error) =>
 								enqueueSnackbar(`Could not run again: ${errorMessage(error)}`, {

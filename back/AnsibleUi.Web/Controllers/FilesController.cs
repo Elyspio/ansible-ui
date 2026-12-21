@@ -8,7 +8,7 @@ namespace AnsibleUi.Web.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/files")]
-public sealed class FilesController(IRepositorySynchronizer synchronizer, IRepositoryFiles files) : ControllerBase
+public sealed class FilesController(IPublishedRepository synchronizer, IRepositoryFiles files) : ControllerBase
 {
 	[HttpGet]
 	public async Task<IActionResult> List(CancellationToken ct)

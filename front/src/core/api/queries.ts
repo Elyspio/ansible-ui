@@ -34,6 +34,7 @@ export function usePlaybooks() {
 export function useRuns() {
 	return useQuery({
 		queryKey: qk.runs,
+		refetchInterval: 30000,
 		queryFn: async () => (await http.get<Run[]>("/api/runs", { params: { take: 50 } })).data,
 	});
 }
@@ -43,6 +44,8 @@ export function useRun(id: string | undefined) {
 		queryKey: qk.run(id ?? ""),
 		queryFn: async () => (await http.get<Run>(`/api/runs/${id}`)).data,
 		enabled: !!id,
+		refetchInterval: ({ state }) =>
+			state.data?.status === "Queued" || state.data?.status === "Running" ? 15000 : false,
 	});
 }
 
@@ -57,7 +60,7 @@ export function useInventory(waitForFacts = false) {
 			!query.state.error &&
 			query.state.data?.hosts.some((host) => !host.lastChecked)
 				? 5000
-				: false,
+				: 120000,
 		staleTime: 60_000,
 	});
 }
@@ -80,6 +83,7 @@ export function useHostVars(host: string | null) {
 export function useRepositoryStatus() {
 	return useQuery({
 		queryKey: qk.repository,
+		refetchInterval: 30000,
 		queryFn: async () => (await http.get<RepositoryStatus>("/api/repository/status")).data,
 	});
 }

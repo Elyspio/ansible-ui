@@ -17,7 +17,14 @@ using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = fals
 {
 	BaseAddress = endpoint, Timeout = TimeSpan.FromSeconds(45)
 };
-http.DefaultRequestHeaders.Add("X-Runner-Token", File.ReadAllText(Required("TokenFile")).Trim());
+var token = File.ReadAllText(Required("TokenFile")).Trim();
+if (token.Length < 32) throw new InvalidDataException("Invalid runner token");
+http.DefaultRequestHeaders.Add("X-Runner-Token", token);
+var audience = Required("Audience");
+var issuer = Required("Issuer");
+var subject = Required("Subject");
+var approved = Required("ApprovedRevision");
+Environment.SetEnvironmentVariable("PYTHONDONTWRITEBYTECODE", "1");
 using var publicKey = ECDsa.Create();
 publicKey.ImportFromPem(File.ReadAllText(Required("PublicKeyFile")));
 var statePath = Required("Journal");
@@ -44,8 +51,12 @@ var ct = shutdown.Token;
 async Task<string> SynchronizeAsync()
 {
 	var head = await git.GetRemoteRevisionAsync(ct);
-	if (Required("ApprovedRevision") != head)
+	if (approved != head)
+	{
+		using var rejected = await http.PostAsync("unapproved", null, ct);
+		rejected.EnsureSuccessStatusCode();
 		throw new InvalidDataException("Unapproved upstream revision");
+	}
 	if (!Directory.Exists(Path.Combine(root, ".git")) || await git.GetLocalRevisionAsync(ct) != head)
 		await git.SynchronizeAsync(ct);
 	if (await git.GetLocalRevisionAsync(ct) != head || !await git.HasExpectedConfigurationAsync(ct) ||
@@ -89,6 +100,7 @@ async Task<Receipt> SendAsync(Progress item)
 
 async Task FlushAsync(CancellationTokenSource? job)
 {
+	if (job is null) journal.InterruptOrphans();
 	var sequence = 0;
 	while (journal.Next(sequence) is { } item)
 	{
@@ -105,7 +117,7 @@ async Task FlushAsync(CancellationTokenSource? job)
 			sequence = receipt.Next;
 			if (item.Output is null) await Task.Delay(1500, ct);
 		}
-		catch (Exception e) when (!ct.IsCancellationRequested)
+		catch (Exception e) when (!ct.IsCancellationRequested && e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
 		{
 			Console.Error.WriteLine($"Delivery paused ({e.GetType().Name}), retrying.");
 			await Task.Delay(5000, ct);
@@ -118,7 +130,8 @@ async Task ExecuteAsync(Assignment assignment)
 	var id = assignment.Id;
 	if (!journal.Begin(id, assignment.Attempt))
 	{
-		await SendAsync(new(id, assignment.Attempt, 0, ExitCode: -3));
+		await SendAsync(new(id, assignment.Attempt, 0, Abort: true));
+		await Task.Delay(Random.Shared.Next(500, 1500), ct);
 		return;
 	}
 	using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -130,19 +143,25 @@ async Task ExecuteAsync(Assignment assignment)
 		{
 			if (size >= 2_000_000) return;
 			size += line.Length;
-			journal.Append(id, sequence++, size >= 2_000_000 ? "[runner] Output truncated.\n" : line);
+			journal.Append(id, sequence, size >= 2_000_000 ? "[runner] Output truncated.\n" : line);
+			sequence++;
 		}
 	}
 	Task delivery = Task.CompletedTask;
 	var exit = -1;
 	try
 	{
-		var manifest = assignment.Job.Verify(publicKey, id, Required("Audience"), Required("Issuer"), Required("Subject"), DateTimeOffset.UtcNow);
+		var manifest = assignment.Job.Verify(publicKey, id, audience, issuer, subject, DateTimeOffset.UtcNow);
 		if (await SynchronizeAsync() != manifest.Revision || manifest.Expires <= DateTimeOffset.UtcNow)
 			throw new InvalidDataException("Stale revision or approval");
 		var info = Execution.Prepare(manifest, config, directory);
-		var receipt = await SendAsync(new(id, assignment.Attempt, 0));
-		if (receipt.Finished || receipt.Cancel) exit = -2;
+		var receipt = await SendAsync(new(id, assignment.Attempt, 0, Start: true));
+		if (!receipt.Started || receipt.Finished || receipt.Cancel)
+		{
+			await SendAsync(new(id, assignment.Attempt, 0, Abort: true));
+			journal.Acknowledge(id);
+			return;
+		}
 		else if (manifest.Expires <= DateTimeOffset.UtcNow) throw new InvalidDataException("Expired approval");
 		else
 		{
@@ -150,13 +169,22 @@ async Task ExecuteAsync(Assignment assignment)
 			exit = await Execution.RunAsync(info, Append, cancel.Token);
 		}
 	}
+	catch (Microsoft.Data.Sqlite.SqliteException) { exit = -3; throw; }
 	catch (Exception ex)
 	{
 		Append($"[runner] Execution refused or stopped ({ex.GetType().Name}).\n");
 		if (ct.IsCancellationRequested) exit = -3;
 	}
-	finally { journal.Finish(id, exit); }
-	await delivery;
+	finally
+	{
+		try { journal.Finish(id, ct.IsCancellationRequested ? -3 : exit); }
+		catch { shutdown.Cancel(); throw; }
+		finally
+		{
+			try { await delivery; }
+			catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+		}
+	}
 	await FlushAsync(null);
 }
 
@@ -181,9 +209,11 @@ while (!ct.IsCancellationRequested)
 		await ExecuteAsync((await response.Content.ReadFromJsonAsync<Assignment>(ct))!);
 	}
 	catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+	catch (Microsoft.Data.Sqlite.SqliteException) { throw; }
 	catch (Exception ex)
 	{
 		Console.Error.WriteLine($"Runner unavailable ({ex.GetType().Name}): {ex.Message.Split('\n')[0]}");
-		await Task.Delay(5000);
+		try { await Task.Delay(5000, ct); }
+		catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
 	}
 }

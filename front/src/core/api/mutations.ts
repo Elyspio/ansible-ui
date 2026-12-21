@@ -33,7 +33,13 @@ export function useCancelRun() {
 export function useRepeatRun() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (id: string) => (await http.post<Run>(`/api/runs/${id}/repeat`)).data,
+		mutationFn: async (run: Run) =>
+			(
+				await http.post<Run>(`/api/runs/${run.id}/repeat`, {
+					playbook: run.playbook,
+					...run.options,
+				})
+			).data,
 		onSuccess: (run) => {
 			qc.setQueryData(qk.run(run.id), run);
 			void qc.invalidateQueries({ queryKey: qk.runs });

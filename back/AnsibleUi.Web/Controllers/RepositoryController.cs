@@ -7,7 +7,7 @@ namespace AnsibleUi.Web.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/repository")]
-public sealed class RepositoryController(IRepositorySynchronizer synchronizer) : ControllerBase
+public sealed class RepositoryController(IPublishedRepository synchronizer) : ControllerBase
 {
 	[HttpGet("status")]
 	public async Task<IActionResult> GetStatus(CancellationToken ct)
