@@ -14,6 +14,13 @@ public sealed class RunnerStore(IMongoDatabase database, IRealtimeNotifier notif
 		public Publication Publication => JsonSerializer.Deserialize<Publication>(Content)!;
 	}
 
+	private sealed record Pulse(string Id, DateTime At);
+	private readonly IMongoCollection<Pulse> _pulse = database.GetCollection<Pulse>("runner_heartbeat");
+
+	public Task HeartbeatAsync(CancellationToken ct) =>
+		_pulse.UpdateOneAsync(p => p.Id == "current", Builders<Pulse>.Update.CurrentDate(p => p.At),
+			new UpdateOptions { IsUpsert = true }, ct);
+
 	private readonly IMongoCollection<State> _state = database.GetCollection<State>("runner_state");
 	public IMongoCollection<Run> Runs { get; } = database.GetCollection<Run>(RunRepository.CollectionName);
 
@@ -61,12 +68,14 @@ public sealed class RunnerStore(IMongoDatabase database, IRealtimeNotifier notif
 	public async Task<RepositoryStatus> GetStatusAsync(CancellationToken ct = default)
 	{
 		var state = await _state.Find(x => x.Id == "current").FirstOrDefaultAsync(ct);
-		if (state is null) return RepositoryStatus.Initial;
-		if (state.Unapproved) return RepositoryStatus.Initial with { IsDegraded = true, Error = "Git revision pending approval on the Rebond" };
+		var pulse = await _pulse.Find(p => p.Id == "current").FirstOrDefaultAsync(ct);
+		var initial = RepositoryStatus.Initial with { LastHeartbeatAt = pulse?.At };
+		if (state is null) return initial;
+		if (state.Unapproved) return initial with { IsDegraded = true, Error = "Git revision pending approval on the Rebond" };
 		var sha = state.Publication.Snapshot.Revision;
 		var active = await Runs.Find(r => r.Active && r.Status == RunStatus.Running).Project<Run>(WithoutOutput).FirstOrDefaultAsync(ct);
 		var stale = active is null ? state.Updated < DateTime.UtcNow.AddMinutes(-5) : active.LastContact < DateTime.UtcNow.AddSeconds(-30);
-		return new(sha, sha, state.Updated, state.Updated, state.Refresh, active is not null, stale, stale ? "Rebond offline" : null);
+		return new(sha, sha, state.Updated, state.Updated, state.Refresh, active is not null, stale, stale ? "Publication or run progress is stale" : null, pulse?.At);
 	}
 
 	public async Task<RepositoryStatus> SynchronizeAsync(CancellationToken ct = default)

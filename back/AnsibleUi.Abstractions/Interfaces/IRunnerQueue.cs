@@ -5,6 +5,7 @@ namespace AnsibleUi.Abstractions.Interfaces;
 public interface IRunnerQueue
 {
 	Task RejectRevisionAsync(CancellationToken ct);
+	Task HeartbeatAsync(CancellationToken ct);
 	Task PublishAsync(Publication publication, CancellationToken ct);
 	Task<(Assignment? Assignment, bool Refresh)> AcquireAsync(CancellationToken ct);
 	Task<Run?> ReadAttemptAsync(Progress item, bool withOutput, CancellationToken ct);

@@ -9,12 +9,45 @@ function formatDate(value: string | null): string {
 }
 
 export function RepositoryStatusPanel() {
-	const { data } = useRepositoryStatus();
+	const { data, dataUpdatedAt, isError } = useRepositoryStatus();
+	const pulse = data?.lastHeartbeatAt;
+	const stale = !pulse || dataUpdatedAt - Date.parse(pulse) > 45000;
 	const synchronize = useSynchronizeRepository();
 	if (!data) return null;
 
 	return (
 		<Box sx={{ px: 2, py: 1.5, borderTop: 1, borderColor: "divider" }}>
+			<Tooltip title="Dernier signal reçu du service ansible-ui-runner.service · toutes les 15 s">
+				<Box sx={{ mb: 1.25 }}>
+					<Typography variant="caption" component="div" sx={{ fontWeight: 600 }}>
+						<Box
+							component="span"
+							sx={{
+								display: "inline-block",
+								mr: 0.75,
+								width: 7,
+								height: 7,
+								borderRadius: "50%",
+								bgcolor: isError || stale ? "warning.main" : "success.main",
+							}}
+						/>
+						Runner ·{" "}
+						{isError
+							? "état inconnu"
+							: !pulse
+								? "en attente"
+								: stale
+									? "sans signal"
+									: "en ligne"}
+					</Typography>
+					<Typography
+						component="div"
+						sx={{ ...mono, fontSize: 11, color: "text.secondary" }}
+					>
+						{formatDate(pulse ?? null)}
+					</Typography>
+				</Box>
+			</Tooltip>
 			{data.isDegraded && (
 				<Alert severity="warning" sx={{ mb: 1.25, py: 0 }}>
 					<Tooltip title={data.error ?? "Synchronisation du Dépôt Ansible impossible"}>

@@ -188,6 +188,30 @@ async Task ExecuteAsync(Assignment assignment)
 	await FlushAsync(null);
 }
 
+async Task HeartbeatAsync()
+{
+	using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
+	try
+	{
+		do
+		{
+			using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+			timeout.CancelAfter(TimeSpan.FromSeconds(10));
+			try
+			{
+				using var response = await http.PostAsync("heartbeat", null, timeout.Token);
+				response.EnsureSuccessStatusCode();
+			}
+			catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or OperationCanceledException)
+			{
+				Console.Error.WriteLine($"Heartbeat unavailable ({ex.GetType().Name}).");
+			}
+		} while (await timer.WaitForNextTickAsync(ct));
+	}
+	catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+}
+
+var heartbeat = HeartbeatAsync();
 var nextPublication = DateTime.MinValue;
 while (!ct.IsCancellationRequested)
 {
@@ -217,3 +241,5 @@ while (!ct.IsCancellationRequested)
 		catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
 	}
 }
+
+await heartbeat;

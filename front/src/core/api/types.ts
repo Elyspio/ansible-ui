@@ -69,6 +69,7 @@ export interface RepositoryStatus {
 	revision: string | null;
 	remoteRevision: string | null;
 	lastCheckedAt: string | null;
+	lastHeartbeatAt?: string | null;
 	lastSynchronizedAt: string | null;
 	isSynchronizing: boolean;
 	isRunningPlaybook: boolean;

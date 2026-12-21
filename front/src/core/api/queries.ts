@@ -83,7 +83,7 @@ export function useHostVars(host: string | null) {
 export function useRepositoryStatus() {
 	return useQuery({
 		queryKey: qk.repository,
-		refetchInterval: 30000,
+		refetchInterval: 15000,
 		queryFn: async () => (await http.get<RepositoryStatus>("/api/repository/status")).data,
 	});
 }

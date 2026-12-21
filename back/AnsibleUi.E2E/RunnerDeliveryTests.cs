@@ -28,6 +28,9 @@ public sealed class RunnerDeliveryTests(MongoCoordinationTests.MongoFixture mong
 		{
 			await File.WriteAllTextAsync(path, key.ExportPkcs8PrivateKeyPem(), ct);
 			await store.EnsureIndexAsync(ct);
+			(await store.GetStatusAsync(ct)).LastHeartbeatAt.ShouldBeNull();
+			await store.HeartbeatAsync(ct);
+			(await new RunnerStore(database, events).GetStatusAsync(ct)).LastHeartbeatAt.ShouldNotBeNull();
 			using var credentials = new RunnerCredentials(Options.Create(new RunnerOptions
 			{
 				Subject = "operator", Audience = "test", SigningKeyPath = path, TokenSha256 = new string('a', 64)

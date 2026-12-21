@@ -23,6 +23,9 @@ public sealed class RunnerController(IRunnerQueue store, RunnerDelivery delivery
 	[HttpPost("unapproved")]
 	public Task Unapproved(CancellationToken ct) => store.RejectRevisionAsync(ct);
 
+	[HttpPost("heartbeat")]
+	public Task Heartbeat(CancellationToken ct) => store.HeartbeatAsync(ct);
+
 	[HttpPost("publish")]
 	public async Task<IActionResult> Publish(Publication publication, CancellationToken ct)
 	{
