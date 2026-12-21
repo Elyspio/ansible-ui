@@ -1,5 +1,4 @@
 using AnsibleUi.Adapters.Ansible;
-using AnsibleUi.Abstractions.Exceptions;
 using AnsibleUi.Abstractions.Interfaces;
 using AnsibleUi.Abstractions.Models;
 using Microsoft.Extensions.Options;
@@ -85,12 +84,23 @@ public sealed class AnsibleRebondTests
 	}
 
 	[Fact]
-	public async Task Host_vars_rejects_shell_metacharacters()
+	public async Task Plain_text_unreachable_is_counted_without_exposing_ssh_diagnostics()
 	{
-		IAnsibleRebond rebond = Create(new FakeCommands(""));
+		var rebond = Create(new FakeCommands("web-1 | UNREACHABLE!: Task failed: private diagnostic"));
+		var facts = await rebond.GetInventoryHostFactsAsync(TestContext.Current.CancellationToken);
 
-		await Should.ThrowAsync<HttpException>(() =>
-			rebond.GetHostVarsAsync("web;cat /etc/shadow", TestContext.Current.CancellationToken));
+		facts.Single().Status.ShouldBe("unreachable");
+		facts.Single().Error.ShouldBe("Host unreachable from the Rebond.");
+	}
+
+	[Fact]
+	public async Task Fact_probe_binds_dash_prefixed_ssh_options_to_avoid_conflict_with_oneline_flag()
+	{
+		var commands = new FakeCommands("");
+		var rebond = Create(commands, acceptNewSshHostKeys: true);
+		await rebond.GetInventoryHostFactsAsync(TestContext.Current.CancellationToken);
+
+		commands.LastScript.ShouldEndWith("--ssh-common-args='-o StrictHostKeyChecking=accept-new' -o", Case.Sensitive);
 	}
 
 	[Fact]

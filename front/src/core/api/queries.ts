@@ -64,10 +64,18 @@ export function useRun(id: string | undefined) {
 	});
 }
 
-export function useInventory() {
+export function useInventory(waitForFacts = false) {
 	return useQuery({
 		queryKey: qk.inventory,
-		queryFn: async () => (await http.get<Inventory>("/api/inventory")).data,
+		queryFn: async ({ signal }) =>
+			(await http.get<Inventory>("/api/inventory", { signal, timeout: 90000 })).data,
+		// During a Run the API can only return the structure. Retry until a probe completes.
+		refetchInterval: (query) =>
+			waitForFacts &&
+			!query.state.error &&
+			query.state.data?.hosts.some((host) => !host.lastChecked)
+				? 5000
+				: false,
 		staleTime: 60_000,
 	});
 }
@@ -75,7 +83,13 @@ export function useInventory() {
 export function useHostVars(host: string | null) {
 	return useQuery({
 		queryKey: qk.hostVars(host ?? ""),
-		queryFn: async () => (await http.get<string>(`/api/inventory/hosts/${host}/vars`)).data,
+		queryFn: async ({ signal }) =>
+			(
+				await http.get<string>(
+					`/api/inventory/hosts/${encodeURIComponent(host ?? "")}/vars`,
+					{ signal, timeout: 15000, responseType: "text" },
+				)
+			).data,
 		enabled: !!host,
 		retry: false,
 	});

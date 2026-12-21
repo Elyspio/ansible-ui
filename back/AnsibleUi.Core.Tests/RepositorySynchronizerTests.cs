@@ -1,3 +1,4 @@
+using AnsibleUi.Abstractions.Exceptions;
 using AnsibleUi.Abstractions.Interfaces;
 using AnsibleUi.Abstractions.Models;
 using AnsibleUi.Core.Services;
@@ -33,7 +34,7 @@ public sealed class RepositorySynchronizerTests
 		var gitRepository = new FakeGitRepository();
 		var ansibleRebond = new FakeAnsibleRebond();
 		var synchronizer = new RepositorySynchronizer(
-			gitRepository,
+			gitRepository, new FakeFiles(),
 			ansibleRebond,
 			new FakeNotifier(),
 			NullLogger<RepositorySynchronizer>.Instance);
@@ -109,7 +110,7 @@ public sealed class RepositorySynchronizerTests
 		var gitRepository = new FakeGitRepository();
 		var notifier = new FakeNotifier();
 		var synchronizer = new RepositorySynchronizer(
-			gitRepository, new FakeAnsibleRebond(), notifier, NullLogger<RepositorySynchronizer>.Instance);
+			gitRepository, new FakeFiles(), new FakeAnsibleRebond(), notifier, NullLogger<RepositorySynchronizer>.Instance);
 		await synchronizer.GetSnapshotAsync(ct);
 		var changedEvents = notifier.RepositoryChangedCalls;
 
@@ -210,15 +211,36 @@ public sealed class RepositorySynchronizerTests
 
 		ansibleRebond.FactsCalls.ShouldBe(0);
 		inventory.Hosts.ShouldAllBe(host => host.Status == "unknown");
+		var vars = await synchronizer.GetHostVarsAsync("web-1", ct).WaitAsync(TimeSpan.FromSeconds(2), ct);
+		vars.ShouldBe("abc123:inventory/host_vars/web-1/vars.yml");
 		ansibleRebond.FinishExecute.SetResult();
 		await run;
 	}
 
 	private static RepositorySynchronizer CreateSynchronizer(FakeGitRepository gitRepository, FakeAnsibleRebond ansibleRebond) => new(
 		gitRepository,
+		new FakeFiles(),
 		ansibleRebond,
 		new FakeNotifier(),
 		NullLogger<RepositorySynchronizer>.Instance);
+
+	[Theory]
+	[InlineData("web;cat /etc/shadow")]
+	[InlineData("..")]
+	[InlineData("foo/bar")]
+	public async Task Host_vars_rejects_unsafe_names(string host)
+	{
+		var synchronizer = CreateSynchronizer(new FakeGitRepository(), new FakeAnsibleRebond());
+		var error = await Should.ThrowAsync<HttpException>(() => synchronizer.GetHostVarsAsync(host, TestContext.Current.CancellationToken));
+		error.StatusCode.ShouldBe(400);
+	}
+
+	private sealed class FakeFiles : IRepositoryFiles
+	{
+		public Task<IReadOnlyList<string>> ListFilesAsync(string revision, CancellationToken ct = default) => throw new NotSupportedException();
+		public Task<RepositoryFile> ReadFileAsync(string revision, string path, CancellationToken ct = default) =>
+			Task.FromResult(new RepositoryFile(path, $"{revision}:{path}", "", 0, false, false, false));
+	}
 
 	private sealed class FakeGitRepository : IGitRepository
 	{
@@ -275,7 +297,6 @@ public sealed class RepositorySynchronizerTests
 			return Task.FromResult(HostFacts);
 		}
 
-		public Task<string?> GetHostVarsAsync(string host, CancellationToken ct = default) => Task.FromResult<string?>(null);
 
 		public async Task<int> ExecutePlaybookAsync(string playbook, RunOptions options, string? workingDirectory, Func<string, Task> onOutput, CancellationToken ct)
 		{
