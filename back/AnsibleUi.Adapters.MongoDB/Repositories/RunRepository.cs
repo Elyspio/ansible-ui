@@ -6,7 +6,8 @@ namespace AnsibleUi.Adapters.MongoDB.Repositories;
 
 public sealed class RunRepository(IMongoDatabase database) : IRunRepository
 {
-	private readonly IMongoCollection<Run> _runs = database.GetCollection<Run>("runs");
+	private readonly IMongoCollection<Run> _history = database.GetCollection<Run>("runs");
+	private readonly IMongoCollection<Run> _runs = database.GetCollection<Run>("runner_runs_v2");
 
 	public Task InsertAsync(Run run, CancellationToken ct = default)
 	{
@@ -15,12 +16,12 @@ public sealed class RunRepository(IMongoDatabase database) : IRunRepository
 
 	public async Task<Run?> GetAsync(Guid id, CancellationToken ct = default)
 	{
-		return await _runs.Find(r => r.Id == id).FirstOrDefaultAsync(ct);
+		return await _runs.Find(r => r.Id == id).FirstOrDefaultAsync(ct) ?? await _history.Find(r => r.Id == id).FirstOrDefaultAsync(ct);
 	}
 
 	public async Task<IReadOnlyList<Run>> ListAsync(int skip, int take, CancellationToken ct = default)
 	{
-		return await _runs.Find(FilterDefinition<Run>.Empty)
+		return await _runs.Aggregate().UnionWith(_history)
 			.SortByDescending(r => r.CreatedAt)
 			.Skip(skip)
 			.Limit(take)
@@ -78,6 +79,7 @@ public sealed class RunRepository(IMongoDatabase database) : IRunRepository
 			r => r.Id == id && r.Status == RunStatus.Queued,
 			Builders<Run>.Update
 				.Set(r => r.Status, RunStatus.Canceled)
+				.Set(r => r.Active, false)
 				.Set(r => r.FinishedAt, finishedAt),
 			cancellationToken: ct);
 		return result.ModifiedCount == 1;

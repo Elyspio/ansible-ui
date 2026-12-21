@@ -1,0 +1,19 @@
+{
+  "Endpoint": "https://runner.example.org/api/runner/",
+  "TokenFile": "/run/credentials/ansible-ui-runner.service/token",
+  "PublicKeyFile": "/etc/ansible-ui-runner/signing-public.pem",
+  "Journal": "/var/lib/ansible-ui-runner/state.db",
+  "Audience": "lab-runner-v1",
+  "Issuer": "https://sso.example.org/realms/lab",
+  "Subject": "replace-with-operator-sub",
+  "GitRepository": {
+    "Path": "/var/lib/ansible-ui-runner/checkout",
+    "Url": "ssh://git@git.example.org/infrastructure.git",
+    "Branch": "main"
+  },
+  "WorkingDirectory": "/var/lib/ansible-ui-runner/checkout/ansible",
+  "ApprovedRevision": "replace-with-reviewed-full-commit",
+  "AllowedPlaybooks": ["playbooks/ping.yml"],
+  "AllowedLimits": ["lab"],
+  "AllowDiff": false
+}

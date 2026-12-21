@@ -41,19 +41,7 @@ var api = builder.AddProject<AnsibleUi_Web>("api")
 	.WithEnvironment("Auth__Authority", authority)
 	.WithEnvironment("Auth__Audience", clientId);
 
-if (isE2E)
-{
-	// History E2E tests do not call SSH or the forge, but startup validation still requires a complete Rebond shape.
-	api.WithEnvironment("SshConnection__Host", "localhost")
-		.WithEnvironment("SshConnection__User", "e2e")
-		.WithEnvironment("SshConnection__PrivateKeyPath", "e2e")
-		.WithEnvironment("GitRepository__Path", "/e2e")
-		.WithEnvironment("GitRepository__Url", "ssh://git@example.invalid/e2e/ansible.git")
-		.WithEnvironment("GitRepository__Branch", "main")
-		.WithEnvironment("Ansible__WorkingDirectory", "/e2e")
-		.WithEnvironment("Forge__BaseUrl", "https://example.invalid")
-		.WithEnvironment("Forge__Token", "e2e");
-}
+api.WithEnvironment("Runner__Subject", "9901bdf4-5c0e-41c5-918f-59a362a05173");
 
 // Vite front (Vite+). In dev the Vite proxy routes /api and /hubs to the API.
 // The endpoint is pinned on 5173 and un-proxied: stable OIDC origin + working HMR websocket.

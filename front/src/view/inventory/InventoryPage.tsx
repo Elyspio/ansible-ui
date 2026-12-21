@@ -4,7 +4,6 @@ import {
 	Alert,
 	alpha,
 	Box,
-	Button,
 	CircularProgress,
 	InputBase,
 	Skeleton,
@@ -15,15 +14,11 @@ import KeyboardArrowDownRoundedIcon from "@mui/icons-material/KeyboardArrowDownR
 import KeyboardArrowRightRoundedIcon from "@mui/icons-material/KeyboardArrowRightRounded";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import DnsRoundedIcon from "@mui/icons-material/DnsRounded";
-import AddRoundedIcon from "@mui/icons-material/AddRounded";
-import EditNoteRoundedIcon from "@mui/icons-material/EditNoteRounded";
-import { useHostVars, useInventory, useRepositoryStatus, useMe } from "@/core/api/queries";
+import { useHostVars, useInventory, useRepositoryStatus } from "@/core/api/queries";
 import type { InventoryHost, InventoryHostStatus } from "@/core/api/types";
 import { mono, fontSans, terminal } from "@/config/theme";
 import { formatRelative } from "@/core/format";
 import { EmptyState } from "@/view/components/EmptyState";
-import { AddHostDialog } from "./AddHostDialog";
-import { EditHostVarsDialog } from "./EditHostVarsDialog";
 
 // Deterministic per-group hue derived from the name — no inventory-specific mapping,
 // the app stays generic whatever groups the user's repository defines.
@@ -76,9 +71,6 @@ export function InventoryPage() {
 	const theme = useTheme();
 	const inventory = useInventory(true);
 	const repository = useRepositoryStatus();
-	const me = useMe();
-	const [adding, setAdding] = useState(false);
-	const [editingVars, setEditingVars] = useState<string | null>(null);
 	const [selectedName, setSelectedName] = useState<string | null>(null);
 	const [query, setQuery] = useState("");
 	const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -162,18 +154,9 @@ export function InventoryPage() {
 							fontSize: { xs: 12, md: 14 },
 						}}
 					>
-						Hosts and facts from the Rebond. Changes go through a draft.
+						Hosts and facts from the Rebond.
 					</Typography>
 				</Box>
-				{me.data?.canEdit && (
-					<Button
-						variant="contained"
-						startIcon={<AddRoundedIcon />}
-						onClick={() => setAdding(true)}
-					>
-						Add host
-					</Button>
-				)}
 				{repository.data?.revision && (
 					<Box
 						sx={{
@@ -508,16 +491,6 @@ export function InventoryPage() {
 					</Box>
 
 					<Box sx={{ overflow: "auto", p: { xs: 2, md: 4 } }}>
-						{selected && me.data?.canEdit && (
-							<Button
-								variant="outlined"
-								startIcon={<EditNoteRoundedIcon />}
-								sx={{ mb: 3 }}
-								onClick={() => setEditingVars(selected.name)}
-							>
-								Edit host vars
-							</Button>
-						)}
 						{inventory.isPending && (
 							<Box sx={{ display: "grid", placeItems: "center", minHeight: 180 }}>
 								<CircularProgress size={24} />
@@ -536,12 +509,6 @@ export function InventoryPage() {
 					</Box>
 				</Box>
 			</Box>
-			{me.data?.canEdit && (
-				<>
-					<AddHostDialog open={adding} onClose={() => setAdding(false)} />
-					<EditHostVarsDialog host={editingVars} onClose={() => setEditingVars(null)} />
-				</>
-			)}
 		</Box>
 	);
 }

@@ -25,6 +25,7 @@ public sealed class RealtimeNotifier(IHubContext<RunHub> hub, ILogger<RealtimeNo
 			playbook = run.Playbook,
 			options = run.Options,
 			draft = run.Draft,
+			revision = run.Revision,
 			status = run.Status.ToString(),
 			requestedBy = run.RequestedBy,
 			createdAt = run.CreatedAt,
@@ -44,26 +45,6 @@ public sealed class RealtimeNotifier(IHubContext<RunHub> hub, ILogger<RealtimeNo
 	{
 		return SendAsync("repositoryStatusChanged", hub.Clients.All, status);
 	}
-
-	public Task DraftChangedAsync(Draft draft)
-	{
-		return SendAsync("draftChanged", hub.Clients.All, new
-		{
-			id = draft.Id,
-			title = draft.Title,
-			branch = draft.Branch,
-			baseRevision = draft.BaseRevision,
-			headRevision = draft.HeadRevision,
-			createdBy = draft.CreatedBy,
-			createdAt = draft.CreatedAt,
-			updatedAt = draft.UpdatedAt,
-			status = draft.Status.ToString(),
-			closedAt = draft.ClosedAt,
-			pullRequestNumber = draft.PullRequestNumber,
-			pullRequestUrl = draft.PullRequestUrl
-		});
-	}
-
 	private async Task SendAsync(string method, IClientProxy clients, params object?[] args)
 	{
 		try

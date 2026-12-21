@@ -23,7 +23,7 @@ import { useRunStream } from "@/core/signalr/useRunStream";
 import { formatDateTime, formatDuration } from "@/core/format";
 import { mono } from "@/config/theme";
 import { StatusChip } from "@/view/components/StatusChip";
-import { DraftRunChip } from "@/view/drafts/DraftRunChip";
+import { DraftRunChip } from "./DraftRunChip";
 import { Terminal } from "./Terminal";
 import { RunAgainButton } from "./RunAgainButton";
 
@@ -120,6 +120,7 @@ export function RunPage() {
 						rowGap: 1.25,
 					}}
 				>
+					{run.revision && <code title={run.revision}>{run.revision.slice(0, 12)}</code>}
 					{run.draft && <DraftRunChip draft={run.draft} />}
 					{run.options.limit && (
 						<Chip

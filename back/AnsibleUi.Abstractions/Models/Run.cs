@@ -5,6 +5,13 @@ namespace AnsibleUi.Abstractions.Models;
 /// <summary>A single execution of a playbook, from submission to terminal state.</summary>
 public sealed class Run
 {
+	[JsonIgnore] public SignedJob? Authorization { get; set; }
+	[JsonIgnore] public bool Active { get; set; }
+	[JsonIgnore] public Guid? Attempt { get; set; }
+	[JsonIgnore] public int NextSequence { get; set; }
+	public DateTime? LastContact { get; set; }
+	public string? Revision { get; set; }
+
 	public Guid Id { get; init; } = Guid.CreateVersion7();
 
 	/// <summary>Playbook path relative to the Ansible directory (e.g. "playbooks/network/deploy_haproxy.yaml").</summary>

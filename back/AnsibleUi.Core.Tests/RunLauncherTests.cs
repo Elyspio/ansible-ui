@@ -227,6 +227,5 @@ public sealed class RunLauncherTests : IAsyncDisposable
 		public Task RunChangedAsync(Run run) => Task.CompletedTask;
 		public Task RepositoryChangedAsync(RepositoryStatus status) => Task.CompletedTask;
 		public Task RepositoryStatusChangedAsync(RepositoryStatus status) => Task.CompletedTask;
-		public Task DraftChangedAsync(Draft draft) => Task.CompletedTask;
 	}
 }

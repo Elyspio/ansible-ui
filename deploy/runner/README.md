@@ -1,0 +1,51 @@
+# Private Rebond setup
+
+Use one Linux worker per API/database. Install .NET 10 ASP.NET Core runtime, Git, OpenSSH client, Ansible Core, standard GNU tools and any dependencies of the approved playbooks. Publish with `dotnet publish back/AnsibleUi.Runner -c Release -o ./out` and install the output as root-owned files in `/opt/ansible-ui-runner`. Create a dedicated system user and group named `ansible-runner` with home `/var/lib/ansible-ui-runner`. Install the example config as `/etc/ansible-ui-runner/config.json` and the unit under `/etc/systemd/system`. Keep config and the verification key root-owned and readable by the worker.
+
+## Provision trust outside MongoDB
+
+Generate a P-256 signing key with the platform secret manager or OpenSSL on a trusted machine. Keep only the public key on the Rebond. Distribute the private key to the API replicas as a mounted secret. Generate a separate random runner token. These commands create new files in a private, empty directory.
+
+```sh
+umask 077
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out signing-private.pem
+openssl pkey -in signing-private.pem -pubout -out signing-public.pem
+openssl rand -hex 32 | tr -d '\n' > token
+sha256sum token
+```
+
+Install the raw token at `/etc/ansible-ui-runner/token` (root only). Use the hex digest in API configuration. The runner sends the token in X-Runner-Token. Redact this header at ingress and in telemetry. Serve only /api/runner/* on the internal runner endpoint, restrict it to the Rebond and allow at least 45 seconds for HTTP requests. Install the trusted CA first. No TLS bypass is provided. Plain HTTP is permitted only on loopback for tests.
+
+Set these API environment variables on every replica.
+
+- Auth__Authority and Auth__Audience for JWT validation.
+- Runner__Subject equal to the exact Keycloak sub. Runner__Audience identifies this installation and policy version. Change it on both ends when invalidating outstanding orders.
+- Runner__TokenSha256 and Runner__SigningKeyPath pointing respectively to the hex digest and mounted private PEM path.
+- ConnectionStrings__MongoDB and, for multiple replicas, ConnectionStrings__Redis.
+
+Match Issuer, Subject and Audience in the local config. Pin the full reviewed Git commit, update the pin and restart the service after review of each new revision. Publish only a dedicated clean checkout. The adapter resets tracked files to the configured branch. Keep secrets outside Git and the checkout. Supply SSH identities and known_hosts under the service home, read-only Git permissions and a Vault password file outside the checkout. Check dependencies and delegated tasks on each revision. An empty string in AllowedLimits explicitly permits the whole inventory. Limit is a literal list of approved Ansible patterns. Diff defaults to disabled.
+
+## Cutover and recovery
+
+1. Export outstanding edits, freeze submissions, drain existing jobs and stop every old API consumer. Keep a database backup. Old historical Runs remain readable. Old queued requests must be resubmitted.
+2. Remove the cluster SSH key on the Rebond, close existing connections and delete the SSH and Forge credentials from deployment configuration. Deny new cluster connections to the Rebond. Check human recovery access.
+3. Deploy the new API and frontend. Install the unit, reload systemd and start it on a lab target. Validate the status, published inventory, cancellation and logs before enabling production playbooks.
+4. Retain the SQLite database across restarts. It stores consumed IDs and unacknowledged output. A crash marks unfinished local work Interrupted. Review remote side effects before repeating. Never clone the worker with its identity or roll back its journal. If the journal is lost, stop the service, invalidate outstanding jobs by rotating audience and credentials, and reconcile manually.
+5. The runner polls over HTTPS, publishes tracked files and filtered facts, and resumes delivery after API outages. Review every tracked file for secrets. Vault ciphertext is omitted for detected Vault files. Use Ansible no_log on sensitive tasks. The runner caps output at two million characters. Keep the serialized snapshot below the MongoDB 16 MiB document limit. Updates to the external Helm chart, DNS, CA trust and firewall are separate deployment operations.
+
+The API signs the exact JSON bytes of a 30-minute manifest. This protects the worker against a database-only writer. It cannot prove a human approved the command if the API signing key is compromised. Keycloak passkey login and optional per-Run WebAuthn approval are distinct. See the [design](../../docs/runner-prive.md).
+
+## Isolated restart test
+
+Run from the repository root with Docker and the .NET 10 SDK. Use a clean checkout without local appsettings or credentials. The test uses an ephemeral issuer and keys, an isolated MongoDB container, a local Git repository and a real localhost playbook. It kills the API during execution, then verifies delivery of the final recap after recovery.
+
+```bash
+set -eu
+lab=$(mktemp -d)
+dotnet publish back/AnsibleUi.Web -o "$lab/api"
+dotnet publish back/AnsibleUi.Runner -o "$lab/runner"
+docker build -t ansible-runner-smoke deploy/runner/test
+mongo=$(docker run --rm -d --network none mongo:8.0)
+trap 'docker stop "$mongo"' EXIT
+docker run --rm --network "container:$mongo" -v "$lab:/lab:ro" ansible-runner-smoke
+```

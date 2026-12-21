@@ -521,6 +521,5 @@ public sealed class RepositorySynchronizerTests
 			RepositoryStatusChangedCalls++;
 			return Task.CompletedTask;
 		}
-		public Task DraftChangedAsync(Draft draft) => Task.CompletedTask;
 	}
 }

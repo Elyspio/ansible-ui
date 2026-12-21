@@ -12,6 +12,7 @@
 
 	<ItemGroup>
 		<ProjectReference Include="..\AnsibleUi.Core\AnsibleUi.Core.csproj" />
+		<ProjectReference Include="../AnsibleUi.Runner/AnsibleUi.Runner.csproj" />
 	</ItemGroup>
 
 	<PropertyGroup>

@@ -1,19 +1,19 @@
 <Solution>
 	<Folder Name="/Adapters/">
-		<Project Path="AnsibleUi.Adapters.MongoDB/AnsibleUi.Adapters.MongoDB.csproj"/>
-		<Project Path="AnsibleUi.Adapters.Ssh/AnsibleUi.Adapters.Ssh.csproj"/>
-		<Project Path="AnsibleUi.Adapters.Git/AnsibleUi.Adapters.Git.csproj"/>
-		<Project Path="AnsibleUi.Adapters.Ansible/AnsibleUi.Adapters.Ansible.csproj"/>
-		<Project Path="AnsibleUi.Adapters.Forge/AnsibleUi.Adapters.Forge.csproj"/>
+		<Project Path="AnsibleUi.Adapters.MongoDB/AnsibleUi.Adapters.MongoDB.csproj" />
+		<Project Path="AnsibleUi.Adapters.Ssh/AnsibleUi.Adapters.Ssh.csproj" />
+		<Project Path="AnsibleUi.Adapters.Git/AnsibleUi.Adapters.Git.csproj" />
+		<Project Path="AnsibleUi.Adapters.Ansible/AnsibleUi.Adapters.Ansible.csproj" />
 	</Folder>
 	<Folder Name="/Aspire/">
-		<Project Path="AnsibleUi.AppHost/AnsibleUi.AppHost.csproj"/>
-		<Project Path="AnsibleUi.ServiceDefaults/AnsibleUi.ServiceDefaults.csproj"/>
+		<Project Path="AnsibleUi.AppHost/AnsibleUi.AppHost.csproj" />
+		<Project Path="AnsibleUi.ServiceDefaults/AnsibleUi.ServiceDefaults.csproj" />
 	</Folder>
-	<Project Path="AnsibleUi.Abstractions/AnsibleUi.Abstractions.csproj"/>
-	<Project Path="AnsibleUi.Core/AnsibleUi.Core.csproj"/>
-	<Project Path="AnsibleUi.Core.Tests/AnsibleUi.Core.Tests.csproj"/>
-	<Project Path="AnsibleUi.Adapters.Tests/AnsibleUi.Adapters.Tests.csproj"/>
-	<Project Path="AnsibleUi.Sockets/AnsibleUi.Sockets.csproj"/>
-	<Project Path="AnsibleUi.Web/AnsibleUi.Web.csproj"/>
+	<Project Path="AnsibleUi.Abstractions/AnsibleUi.Abstractions.csproj" />
+	<Project Path="AnsibleUi.Core/AnsibleUi.Core.csproj" />
+	<Project Path="AnsibleUi.Core.Tests/AnsibleUi.Core.Tests.csproj" />
+	<Project Path="AnsibleUi.Adapters.Tests/AnsibleUi.Adapters.Tests.csproj" />
+	<Project Path="AnsibleUi.Runner/AnsibleUi.Runner.csproj" />
+	<Project Path="AnsibleUi.Sockets/AnsibleUi.Sockets.csproj" />
+	<Project Path="AnsibleUi.Web/AnsibleUi.Web.csproj" />
 </Solution>

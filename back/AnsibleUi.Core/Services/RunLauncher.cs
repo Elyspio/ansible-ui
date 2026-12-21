@@ -29,12 +29,12 @@ public sealed class RunLauncher(IServiceProvider services, IDistributedLock lock
 	/// <summary>How often the executing replica checks for a cancel request received by another replica.</summary>
 	internal TimeSpan CancelPollInterval { get; init; } = TimeSpan.FromSeconds(1);
 
-	/// <param name="draft">Run de brouillon source; null runs the Révision distante.</param>
-	public async Task<Run> SubmitAsync(string playbook, RunOptions options, string requestedBy, DraftRunSource? draft = null, CancellationToken ct = default)
+	public async Task<Run> SubmitAsync(string playbook, RunOptions options, string requestedBy, CancellationToken ct = default, Func<Run, Task>? authorize = null)
 	{
-		var run = new Run { Playbook = playbook, Options = options, RequestedBy = requestedBy, Draft = draft };
+		var run = new Run { Playbook = playbook, Options = options, RequestedBy = requestedBy };
 
 		using var scope = services.CreateScope();
+		if (authorize is not null) await authorize(run);
 		await scope.ServiceProvider.GetRequiredService<IRunRepository>().InsertAsync(run, ct);
 		await scope.ServiceProvider.GetRequiredService<IRealtimeNotifier>().RunChangedAsync(run);
 
@@ -142,16 +142,7 @@ public sealed class RunLauncher(IServiceProvider services, IDistributedLock lock
 			foreach (var run in interrupted) await notifier.RunChangedAsync(run);
 		}
 
-		// No Run executes now: a Run activity flag and every Run worktree are leftovers.
 		await scoped.GetRequiredService<IRepositorySynchronizer>().ClearStaleRunActivityAsync(ct);
-		try
-		{
-			await scoped.GetRequiredService<DraftService>().CleanupRunsAsync(ct);
-		}
-		catch (Exception e) when (e is not OperationCanceledException)
-		{
-			logger.LogWarning(e, "Could not remove stale Run worktrees");
-		}
 	}
 
 	private async Task ExecuteRunAsync(Run run, IServiceProvider scoped, CancellationToken executorLost, CancellationToken stoppingToken)
@@ -177,11 +168,8 @@ public sealed class RunLauncher(IServiceProvider services, IDistributedLock lock
 
 		try
 		{
-			// A Run de brouillon executes its frozen commit from a dedicated detached worktree.
-			var workingDirectory = run.Draft is { } source
-				? await scoped.GetRequiredService<DraftService>().PrepareRunAsync(run.Id, source, cts.Token)
-				: null;
-			var exitCode = await synchronizer.ExecutePlaybookAsync(run.Playbook, run.Options, workingDirectory, AppendAsync, cts.Token);
+			if (run.Draft is not null) throw new InvalidOperationException("Draft execution is disabled.");
+			var exitCode = await synchronizer.ExecutePlaybookAsync(run.Playbook, run.Options, null, AppendAsync, cts.Token);
 
 			run.Status = exitCode == 0 ? RunStatus.Succeeded : RunStatus.Failed;
 			run.ExitCode = exitCode;
@@ -213,7 +201,6 @@ public sealed class RunLauncher(IServiceProvider services, IDistributedLock lock
 			_active.TryRemove(run.Id, out _);
 			await watching.CancelAsync();
 			await cancelWatch;
-			if (run.Draft is not null) await CleanupDraftRunAsync(run.Id, scoped);
 		}
 
 		run.FinishedAt = DateTime.UtcNow;
@@ -246,15 +233,4 @@ public sealed class RunLauncher(IServiceProvider services, IDistributedLock lock
 		}
 	}
 
-	private async Task CleanupDraftRunAsync(Guid runId, IServiceProvider scoped)
-	{
-		try
-		{
-			await scoped.GetRequiredService<DraftService>().CleanupRunAsync(runId);
-		}
-		catch (Exception e)
-		{
-			logger.LogWarning(e, "Could not remove the worktree of Run {RunId}", runId);
-		}
-	}
 }

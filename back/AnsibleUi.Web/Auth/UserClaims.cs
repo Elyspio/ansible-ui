@@ -9,14 +9,6 @@ public static class UserClaims
 	public static string Name(ClaimsPrincipal user) =>
 		user.FindFirst("name")?.Value ?? user.Identity?.Name ?? user.FindFirst("preferred_username")?.Value ?? "unknown";
 
-	public static DraftUser DraftUser(ClaimsPrincipal user)
-	{
-		var login = user.FindFirst("preferred_username")?.Value ?? Name(user);
-		// JwtBearer maps "email" and "roles" to their ClaimTypes URIs unless MapInboundClaims is off.
-		var email = user.FindFirst("email")?.Value ?? user.FindFirst(ClaimTypes.Email)?.Value;
-		return new DraftUser(login, Name(user), string.IsNullOrWhiteSpace(email) ? $"{login}@users.noreply.ansible-ui" : email);
-	}
-
 	/// <summary>
 	///     Roles from a plain "roles" claim or Keycloak's "realm_access.roles" and
 	///     "resource_access.&lt;audience&gt;.roles" JSON claims.

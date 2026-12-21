@@ -1,10 +1,8 @@
 import { useMemo, useState } from "react";
-import { Box, useTheme } from "@mui/material";
+import { Box } from "@mui/material";
 import KeyboardArrowDownRoundedIcon from "@mui/icons-material/KeyboardArrowDownRounded";
 import KeyboardArrowRightRoundedIcon from "@mui/icons-material/KeyboardArrowRightRounded";
-import type { DraftFileChangeKind } from "@/core/api/types";
 import { mono } from "@/config/theme";
-import { changeColor, changeLabel, changeLetter } from "./changes";
 
 interface Folder {
 	name: string;
@@ -45,32 +43,24 @@ function ancestors(path: string): string[] {
 
 const rowHeight = 30;
 
-/**
- * Explorer of repository paths. Changed files carry a git-status letter and a left stripe in
- * the same color, so a Brouillon's footprint reads at a glance in the whole tree.
- */
 export function FileTree({
 	files,
-	changes,
 	selected,
 	onSelect,
 }: {
 	files: string[];
-	changes?: Map<string, DraftFileChangeKind>;
 	selected: string | null;
 	onSelect: (path: string) => void;
 }) {
-	const theme = useTheme();
 	const tree = useMemo(() => buildTree(files), [files]);
 
-	// Folders holding the selection or a change start open; everything else starts closed.
+	// Folders holding the selection start open; everything else starts closed.
 	const [toggled, setToggled] = useState<Record<string, boolean>>({});
 	const autoOpen = useMemo(() => {
 		const open = new Set<string>();
-		for (const path of [selected, ...(changes?.keys() ?? [])])
-			if (path) for (const folder of ancestors(path)) open.add(folder);
+		if (selected) for (const folder of ancestors(selected)) open.add(folder);
 		return open;
-	}, [selected, changes]);
+	}, [selected]);
 	const isOpen = (path: string) => toggled[path] ?? autoOpen.has(path);
 
 	const indent = (depth: number) => `${12 + depth * 14}px`;
@@ -120,22 +110,19 @@ export function FileTree({
 				);
 			})}
 			{folder.files.map((path) => {
-				const kind = changes?.get(path);
 				const active = path === selected;
-				const color = kind ? changeColor(theme, kind) : undefined;
 				return (
 					<Box
 						key={path}
 						component="button"
 						type="button"
 						aria-current={active ? "true" : undefined}
-						title={kind ? `${path} (${changeLabel[kind]})` : path}
+						title={path}
 						onClick={() => onSelect(path)}
 						sx={[
 							row,
 							{
 								pl: `calc(${indent(depth)} + 22px)`,
-								boxShadow: color ? `inset 3px 0 0 ${color}` : "none",
 								bgcolor: active ? "action.selected" : "transparent",
 								fontWeight: active ? 650 : 400,
 							},
@@ -149,16 +136,10 @@ export function FileTree({
 								overflow: "hidden",
 								textOverflow: "ellipsis",
 								whiteSpace: "nowrap",
-								color: color ?? "inherit",
 							}}
 						>
 							{path.split("/").pop()}
 						</Box>
-						{kind && (
-							<Box component="span" sx={{ color, fontWeight: 700, fontSize: 11 }}>
-								{changeLetter[kind]}
-							</Box>
-						)}
 					</Box>
 				);
 			})}
