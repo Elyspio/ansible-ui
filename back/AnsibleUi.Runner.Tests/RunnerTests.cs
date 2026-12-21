@@ -82,4 +82,73 @@ public sealed class RunnerTests
 		}
 		finally { folder.Delete(true); }
 	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task Terminal_receipt_stops_execution_without_discarding_late_output(bool cancel)
+	{
+		using var journal = new Journal(":memory:");
+		using var job = new CancellationTokenSource();
+		var id = Guid.NewGuid();
+		journal.Begin(id, Guid.NewGuid()).ShouldBeTrue();
+		var delivery = new ProgressDelivery(journal, _ => Task.FromResult(new Receipt(cancel, true, 0)));
+		await delivery.FlushAsync(job, TestContext.Current.CancellationToken);
+		job.IsCancellationRequested.ShouldBeTrue();
+		journal.Append(id, 0, "last line");
+		journal.Next(0)!.Output.ShouldBe("last line");
+		journal.Finish(id, -2);
+		await delivery.FlushAsync(null, TestContext.Current.CancellationToken);
+		journal.Next(0).ShouldBeNull();
+		journal.Begin(id, Guid.NewGuid()).ShouldBeFalse();
+	}
+
+	private sealed class Clock : TimeProvider
+	{
+		public DateTimeOffset Now { get; set; } = DateTimeOffset.UnixEpoch;
+		public override DateTimeOffset GetUtcNow() => Now;
+	}
+
+	[Fact]
+	public async Task Failed_publication_backs_off_even_on_refresh_and_reuses_facts()
+	{
+		var clock = new Clock();
+		var schedule = new PublicationSchedule(clock);
+		var collections = 0;
+		var posts = 0;
+		var revision = "a";
+		Task Tick() => schedule.TryPublishAsync(() => Task.FromResult(revision), sha =>
+		{
+			collections++;
+			return Task.FromResult(new Publication(new(sha, [], new([], [])), []));
+		}, _ => ++posts <= 2 ? Task.FromException(new HttpRequestException()) : Task.CompletedTask,
+			TestContext.Current.CancellationToken);
+
+		await Tick();
+		schedule.RequestRefresh().ShouldBeFalse();
+		clock.Now = clock.Now.AddSeconds(29);
+		await Tick();
+		posts.ShouldBe(1);
+		clock.Now = clock.Now.AddSeconds(1);
+		await Tick();
+		clock.Now = clock.Now.AddSeconds(59);
+		await Tick();
+		posts.ShouldBe(2);
+		clock.Now = clock.Now.AddSeconds(1);
+		await Tick();
+		clock.Now = clock.Now.AddMinutes(2);
+		await Tick();
+		posts.ShouldBe(4);
+		collections.ShouldBe(1);
+		clock.Now = clock.Now.AddMinutes(20);
+		await Tick();
+		collections.ShouldBe(2);
+		revision = "b";
+		clock.Now = clock.Now.AddMinutes(2);
+		await Tick();
+		collections.ShouldBe(3);
+		schedule.RequestRefresh().ShouldBeTrue();
+		await Tick();
+		collections.ShouldBe(4);
+	}
 }

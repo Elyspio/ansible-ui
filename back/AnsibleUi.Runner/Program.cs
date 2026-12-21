@@ -66,9 +66,8 @@ async Task<string> SynchronizeAsync()
 	return head;
 }
 
-async Task PublishAsync()
+async Task<Publication> CollectAsync(string revision)
 {
-	var revision = await SynchronizeAsync();
 	var inventory = await ansible.GetInventoryAsync(ct);
 	var facts = (await ansible.GetInventoryHostFactsAsync(ct)).ToDictionary(x => x.Name);
 	var hosts = inventory.Hosts.Select(h =>
@@ -86,7 +85,11 @@ async Task PublishAsync()
 		var file = await files.ReadFileAsync(revision, path, ct);
 		published.Add(file.IsVault ? file with { Content = null } : file);
 	}
-	var publication = new Publication(new(revision, playbooks, inventory with { Hosts = hosts }), published);
+	return new Publication(new(revision, playbooks, inventory with { Hosts = hosts }), published);
+}
+
+async Task PublishAsync(Publication publication)
+{
 	using var response = await http.PostAsJsonAsync("publish", publication, ct);
 	response.EnsureSuccessStatusCode();
 }
@@ -98,32 +101,7 @@ async Task<Receipt> SendAsync(Progress item)
 	return (await response.Content.ReadFromJsonAsync<Receipt>(ct))!;
 }
 
-async Task FlushAsync(CancellationTokenSource? job)
-{
-	if (job is null) journal.InterruptOrphans();
-	var sequence = 0;
-	while (journal.Next(sequence) is { } item)
-	{
-		ct.ThrowIfCancellationRequested();
-		try
-		{
-			var receipt = await SendAsync(item);
-			if (receipt.Finished)
-			{
-				journal.Acknowledge(item.Id);
-				return;
-			}
-			if (receipt.Cancel) job?.Cancel();
-			sequence = receipt.Next;
-			if (item.Output is null) await Task.Delay(1500, ct);
-		}
-		catch (Exception e) when (!ct.IsCancellationRequested && e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
-		{
-			Console.Error.WriteLine($"Delivery paused ({e.GetType().Name}), retrying.");
-			await Task.Delay(5000, ct);
-		}
-	}
-}
+var progress = new ProgressDelivery(journal, SendAsync);
 
 async Task ExecuteAsync(Assignment assignment)
 {
@@ -147,7 +125,7 @@ async Task ExecuteAsync(Assignment assignment)
 			sequence++;
 		}
 	}
-	Task delivery = Task.CompletedTask;
+	Task? delivery = null;
 	var exit = -1;
 	try
 	{
@@ -159,13 +137,12 @@ async Task ExecuteAsync(Assignment assignment)
 		if (!receipt.Started || receipt.Finished || receipt.Cancel)
 		{
 			await SendAsync(new(id, assignment.Attempt, 0, Abort: true));
-			journal.Acknowledge(id);
-			return;
+			exit = -3;
 		}
 		else if (manifest.Expires <= DateTimeOffset.UtcNow) throw new InvalidDataException("Expired approval");
 		else
 		{
-			delivery = FlushAsync(cancel);
+			delivery = progress.FlushAsync(cancel, ct);
 			exit = await Execution.RunAsync(info, Append, cancel.Token);
 		}
 	}
@@ -181,11 +158,14 @@ async Task ExecuteAsync(Assignment assignment)
 		catch { shutdown.Cancel(); throw; }
 		finally
 		{
-			try { await delivery; }
+			try { if (delivery != null) await delivery; }
 			catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
 		}
 	}
-	await FlushAsync(null);
+	// Delivery only returns normally for a terminal receipt. Both output readers
+	// have stopped and Finish is durable before we discard the buffered output.
+	if (delivery?.IsCompletedSuccessfully == true) journal.Acknowledge(id);
+	else await progress.FlushAsync(null, ct);
 }
 
 async Task HeartbeatAsync()
@@ -212,21 +192,18 @@ async Task HeartbeatAsync()
 }
 
 var heartbeat = HeartbeatAsync();
-var nextPublication = DateTime.MinValue;
+var publications = new PublicationSchedule(TimeProvider.System);
 while (!ct.IsCancellationRequested)
 {
 	try
 	{
-		await FlushAsync(null);
-		if (DateTime.UtcNow >= nextPublication)
-		{
-			await PublishAsync();
-			nextPublication = DateTime.UtcNow.AddMinutes(2);
-		}
+		await progress.FlushAsync(null, ct);
+		await publications.TryPublishAsync(SynchronizeAsync, CollectAsync, PublishAsync, ct);
 		using var response = await http.PostAsync("acquire", null, ct);
 		if (response.StatusCode == HttpStatusCode.NoContent)
 		{
-			if (response.Headers.Contains("X-Refresh")) nextPublication = DateTime.MinValue;
+			if (response.Headers.Contains("X-Refresh") && !publications.RequestRefresh())
+				await Task.Delay(5000, ct);
 			continue;
 		}
 		response.EnsureSuccessStatusCode();

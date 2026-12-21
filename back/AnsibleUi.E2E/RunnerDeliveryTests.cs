@@ -47,6 +47,8 @@ public sealed class RunnerDeliveryTests(MongoCoordinationTests.MongoFixture mong
 			{
 				ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
 			};
+			await store.SynchronizeAsync(ct);
+			(await store.RefreshAsync(ct)).ShouldBeTrue();
 			var first = (await Replica().Acquire(ct)).ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<Assignment>();
 			var retry = (await Replica().Acquire(ct)).ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<Assignment>();
 			retry.Attempt.ShouldBe(first.Attempt);

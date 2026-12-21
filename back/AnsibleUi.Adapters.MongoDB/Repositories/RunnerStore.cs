@@ -108,7 +108,9 @@ public sealed class RunnerStore(IMongoDatabase database, IRealtimeNotifier notif
 		var run = await Runs.Find(r => r.Active).Project<Run>(WithoutOutput).FirstOrDefaultAsync(ct);
 		if (run is null)
 		{
-			if (await RefreshAsync(ct))
+			// An unsuccessful refresh must not starve previously signed orders.
+			if (await RefreshAsync(ct) && !await Runs.Find(r => r.Status == RunStatus.Queued &&
+			    !r.Active && r.Authorization != null && r.Draft == null).AnyAsync(ct))
 			{
 				return (null, true);
 			}

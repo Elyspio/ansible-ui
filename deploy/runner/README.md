@@ -41,6 +41,12 @@ Deploy the candidate API with the Helm chart in `deploy/runner/api` alongside th
 
 With active=false the candidate receives the runner endpoint and preview-cookie API, SignalR and configuration requests. The worker reports its heartbeat every 15 seconds independently of Git publication. A gap exceeding 45 seconds is flagged in the sidebar. This indicates API contact, not successful playbook execution. Check the preview and both queues before promotion. Freeze submissions, drain the previous API, set active=true, promote the matching frontend via Argo and stop the retired API. For rollback first drain the new queue and stop the worker. Restore the legacy API, switch the route back and restore the previous SPA image. Keep the two queues separate.
 
+## Polling and recovery behavior
+
+The worker checks the approved Git revision and republishes every two minutes. It reuses the inventory, facts and files for up to 20 minutes for the same revision, preserving the original host check times. An explicit refresh requests a fresh collection. Failed publications retry after 30, 60, 120, 240 and then 480 seconds. Refresh requests cannot bypass that delay. Previously signed jobs can still be acquired and must pass all local checks.
+
+A network outage leaves local execution running. An explicit terminal receipt, including one for an attempt missing after database recovery, stops the local process. The journal keeps output until the process exits and its output streams finish. Check remote effects before resubmitting.
+
 ## Recover a stranded reservation
 
 A stale contact alone cannot establish that Ansible stopped. First isolate the old worker, disable automatic restarts and confirm no playbook or remote task remains active. Prefer restoring the original journal and letting the worker deliver its result. If that is impossible, back up MongoDB and record the affected Run and Attempt. Rotate the audience before replacing a lost journal. In mongosh select the application database and inspect the active document.
