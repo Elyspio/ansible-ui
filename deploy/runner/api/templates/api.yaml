@@ -1,0 +1,72 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: {{ .Release.Name }}}
+  template:
+    metadata:
+      labels: {app: {{ .Release.Name }}}
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: {{ required "Set pullSecret" .Values.pullSecret }}
+      containers:
+        - name: api
+          image: {{ required "Set image" .Values.image | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            runAsNonRoot: true
+            runAsUser: 1654
+          env:
+            - name: SSL_CERT_DIR
+              value: /etc/ssl/certs:/etc/ssl/trusted-ca
+          readinessProbe:
+            httpGet: {path: /health, port: 4000}
+            periodSeconds: 5
+          volumeMounts:
+            - {name: settings, mountPath: /app/appsettings.docker.json, subPath: appsettings.docker.json, readOnly: true}
+            - {name: settings, mountPath: /app/wwwroot/conf.js, subPath: conf.js, readOnly: true}
+            - {name: settings, mountPath: /run/runner, readOnly: true}
+            - {name: ca, mountPath: /etc/ssl/trusted-ca, readOnly: true}
+      volumes:
+        - name: settings
+          secret:
+            secretName: {{ required "Set secret" .Values.secret }}
+        - name: ca
+          configMap:
+            name: {{ required "Set caConfigMap" .Values.caConfigMap }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  selector: {app: {{ .Release.Name }}}
+  ports:
+    - port: 4000
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  entryPoints: [websecure]
+  routes:
+    - kind: Rule
+      match: >-
+        Host(`{{ required "Set host" .Values.host }}`) &&
+        (PathPrefix(`/api/runner/`) ||
+        ((PathPrefix(`/api/`) || PathPrefix(`/hubs/`) || Path(`/conf.js`))
+        {{- if not .Values.active }}
+        && HeaderRegexp(`Cookie`, `(^|; *)__Host-ansible-preview=1(;|$)`)
+        {{- end }}
+        ))
+      priority: 220
+      services:
+        - name: {{ .Release.Name }}
+          port: 4000

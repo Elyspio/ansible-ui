@@ -1,0 +1,6 @@
+host: ""
+image: ""
+pullSecret: ""
+secret: ""
+caConfigMap: ""
+active: false

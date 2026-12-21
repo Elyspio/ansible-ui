@@ -35,6 +35,12 @@ Match Issuer, Subject and Audience in the local config. Pin the full reviewed Gi
 
 All human endpoints and SignalR require the configured operator, including inventory and history. Restart the API replicas after rotating credentials. The API signs the exact JSON bytes of a manifest valid for 30 minutes by default. Runner__LifetimeMinutes accepts 1 to 60. Time in the queue counts toward expiration. Review and resubmit expired work. This protects the worker against a database-only writer. It cannot prove a human approved the command if the API signing key is compromised. Keycloak passkey login and optional per-Run WebAuthn approval are distinct. See the [design](../../docs/runner-prive.md).
 
+## Blue/green API cutover
+
+Deploy the candidate API with the Helm chart in `deploy/runner/api` alongside the legacy API. Use a distinct release name, the same host as the SPA, and a dedicated Secret containing `appsettings.docker.json`, `conf.js` and `sign.pem`. Set Runner__SigningKeyPath in the JSON as Runner.SigningKeyPath with value `/run/runner/sign.pem`. Do not copy SSH or Forge credentials. Set image, pullSecret, secret and caConfigMap. Keep one replica unless a Redis backplane is configured.
+
+With active=false the candidate receives the runner endpoint and preview-cookie API, SignalR and configuration requests. The worker reports its heartbeat every 15 seconds independently of Git publication. A gap exceeding 45 seconds is flagged in the sidebar. This indicates API contact, not successful playbook execution. Check the preview and both queues before promotion. Freeze submissions, drain the previous API, set active=true, promote the matching frontend via Argo and stop the retired API. For rollback first drain the new queue and stop the worker. Restore the legacy API, switch the route back and restore the previous SPA image. Keep the two queues separate.
+
 ## Recover a stranded reservation
 
 A stale contact alone cannot establish that Ansible stopped. First isolate the old worker, disable automatic restarts and confirm no playbook or remote task remains active. Prefer restoring the original journal and letting the worker deliver its result. If that is impossible, back up MongoDB and record the affected Run and Attempt. Rotate the audience before replacing a lost journal. In mongosh select the application database and inspect the active document.
