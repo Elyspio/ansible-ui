@@ -1,3 +1,4 @@
+import { PlaybookViewer } from "./PlaybookViewer";
 import { useMemo, useState } from "react";
 import {
 	Alert,
@@ -54,10 +55,6 @@ function duration(run: Run) {
 	return `${Math.floor(seconds / 60)}m${Math.floor(seconds % 60)
 		.toString()
 		.padStart(2, "0")}s`;
-}
-
-function roleFor(playbook: Playbook) {
-	return playbook.name.replace(/^(setup|configure|update|add)_/, "").replaceAll("_", " ");
 }
 
 function runSummary(run: Run) {
@@ -121,8 +118,6 @@ export function PlaybooksPage() {
 		"--accent": "#34d399",
 		"--danger": "#f87171",
 		"--never": theme.palette.mode === "dark" ? "#9ca3af" : "#94a3b8",
-		"--yaml-key": "#34d399",
-		"--yaml-value": theme.palette.mode === "dark" ? "#b7c5c0" : "#5b6b66",
 	} as React.CSSProperties;
 
 	return (
@@ -198,7 +193,7 @@ export function PlaybooksPage() {
 
 				{error && (
 					<Alert severity="error" sx={{ mb: 2 }}>
-						Could not reach control node: {error.message}
+						Could not load playbooks: {error.message}
 					</Alert>
 				)}
 
@@ -207,7 +202,8 @@ export function PlaybooksPage() {
 						height: { md: "calc(100dvh - 176px)" },
 						// minHeight: { xs: 500, md: 640 },
 						display: "grid",
-						gridTemplateColumns: { xs: "1fr", md: "320px minmax(0, 1fr)" },
+						gridTemplateRows: { xs: "minmax(120px, 30dvh) auto", md: "1fr" },
+						gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "320px minmax(0, 1fr)" },
 						overflow: "hidden",
 						bgcolor: "var(--panel)",
 						border: "1px solid var(--border)",
@@ -381,7 +377,7 @@ export function PlaybooksPage() {
 															fontWeight: active ? 650 : 400,
 														}}
 													>
-														{playbook.name}.yaml
+														{playbook.path.split("/").pop()}
 													</Box>
 												</Box>
 											);
@@ -391,13 +387,14 @@ export function PlaybooksPage() {
 						})}
 					</Box>
 
-					<Box sx={{ overflow: "auto", p: { xs: 3, md: 6 } }}>
+					<Box key={selected?.path} sx={{ overflow: "auto", p: { xs: 2, md: 6 } }}>
 						{selected && (
 							<>
 								<Box
 									sx={{
 										display: "flex",
 										justifyContent: "space-between",
+										flexWrap: "wrap",
 										gap: 2,
 										alignItems: "start",
 									}}
@@ -453,8 +450,6 @@ export function PlaybooksPage() {
 											"last",
 											playbookRuns[0] ? ago(playbookRuns[0].createdAt) : "—",
 										],
-										["hosts", "inventory"],
-										["role", roleFor(selected)],
 									].map(([label, value]) => (
 										<Box
 											key={label}
@@ -484,68 +479,13 @@ export function PlaybooksPage() {
 													}}
 												/>
 											) : null}
-											{label === "last"
-												? "last"
-												: label === "hosts"
-													? "hosts:"
-													: label === "role"
-														? "role:"
-														: ""}{" "}
+											{label === "last" ? "last " : ""}
 											{value}
 										</Box>
 									))}
 								</Box>
 								<Divider sx={{ my: 4 }} />
-								<Typography
-									variant="overline"
-									sx={{
-										color: "text.secondary",
-									}}
-								>
-									Preview
-								</Typography>
-								<Box
-									component="pre"
-									sx={{
-										m: 0,
-										mt: 1.5,
-										p: 3,
-										overflow: "auto",
-										border: "1px solid var(--border)",
-										borderRadius: 2,
-										bgcolor: "var(--chip-bg)",
-										color: "var(--yaml-value)",
-										...mono,
-										fontSize: 13,
-										lineHeight: 1.9,
-									}}
-								>
-									<Box component="span" sx={{ color: "var(--dim)" }}>
-										---
-									</Box>
-									{"\n"}
-									<Box component="span" sx={{ color: "var(--accent)" }}>
-										- name:
-									</Box>{" "}
-									{selected.name}
-									{"\n"}{" "}
-									<Box component="span" sx={{ color: "var(--yaml-key)" }}>
-										hosts:
-									</Box>{" "}
-									{selected.category}
-									{"\n"}{" "}
-									<Box component="span" sx={{ color: "var(--yaml-key)" }}>
-										become:
-									</Box>{" "}
-									true{"\n"}{" "}
-									<Box component="span" sx={{ color: "var(--yaml-key)" }}>
-										roles:
-									</Box>
-									{"\n"}{" "}
-									<Box component="span" sx={{ color: "#f59e0b" }}>
-										- {roleFor(selected)}
-									</Box>
-								</Box>
+								<PlaybookViewer path={selected.path} />
 								<Divider sx={{ my: 4 }} />
 								<Typography
 									variant="overline"
