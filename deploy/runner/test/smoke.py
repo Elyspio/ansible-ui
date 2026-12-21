@@ -131,7 +131,18 @@ env = dict(
 
 
 def api():
-    return subprocess.Popen(["dotnet", "/lab/api/AnsibleUi.Web.dll"], env=env)
+    process = subprocess.Popen(["dotnet", "/lab/api/AnsibleUi.Web.dll"], env=env)
+    for _ in range(120):
+        if process.poll() is not None:
+            raise RuntimeError("API exited before becoming ready")
+        try:
+            request("repository/status")
+            return process
+        except urllib.error.HTTPError:
+            raise
+        except urllib.error.URLError:
+            time.sleep(0.25)
+    raise TimeoutError("API did not start")
 
 
 def request(path, body=None, sub="operator"):
@@ -147,7 +158,6 @@ def request(path, body=None, sub="operator"):
 
 
 web = api()
-time.sleep(2)
 for path, body, sub, status in [
     ("runs", None, "wrong", 403),
     ("runner/acquire", {}, "operator", 401),
@@ -173,9 +183,9 @@ for i in range(32):
         web.wait()
         time.sleep(6)
         web = api()
-        time.sleep(2)
         restarted = True
     if state["status"] in ["Succeeded", "Failed", "Interrupted"]:
         break
 print(state["status"], state["recap"], "runner-ok" in str(state["output"]), flush=True)
 assert restarted and state["status"] == "Succeeded" and state["recap"]
+assert "".join(state["output"]).count("runner-ok") == 1

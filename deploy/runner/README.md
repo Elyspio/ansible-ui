@@ -1,6 +1,6 @@
 # Private Rebond setup
 
-Use one Linux worker per API/database. Install .NET 10 ASP.NET Core runtime, Git, OpenSSH client, Ansible Core, standard GNU tools and any dependencies of the approved playbooks. Publish with `dotnet publish back/AnsibleUi.Runner -c Release -o ./out` and install the output as root-owned files in `/opt/ansible-ui-runner`. Create a dedicated system user and group named `ansible-runner` with home `/var/lib/ansible-ui-runner`. Install the example config as `/etc/ansible-ui-runner/config.json` and the unit under `/etc/systemd/system`. Keep config and the verification key root-owned and readable by the worker.
+Use one Linux worker per API/database. Install .NET 11 ASP.NET Core runtime, Git, OpenSSH client, Ansible Core, standard GNU tools and any dependencies of the approved playbooks. Publish with `dotnet publish back/AnsibleUi.Runner -c Release -o ./out` and install the output as root-owned files in `/opt/ansible-ui-runner`. Create a dedicated system user and group named `ansible-runner` with home `/var/lib/ansible-ui-runner`. Install the example config as `/etc/ansible-ui-runner/config.json` and the unit under `/etc/systemd/system`. Keep config and the verification key root-owned and readable by the worker.
 
 ## Provision trust outside MongoDB
 
@@ -37,7 +37,7 @@ The API signs the exact JSON bytes of a 30-minute manifest. This protects the wo
 
 ## Isolated restart test
 
-Run from the repository root with Docker and the .NET 10 SDK. Use a clean checkout without local appsettings or credentials. The test uses an ephemeral issuer and keys, an isolated MongoDB container, a local Git repository and a real localhost playbook. It kills the API during execution, then verifies delivery of the final recap after recovery.
+Run from the repository root with Docker and the .NET 11 SDK. Use a clean checkout without local appsettings or credentials. The test uses an ephemeral issuer and keys, an isolated MongoDB container, a local Git repository and a real localhost playbook. It kills the API during execution, then verifies delivery of the final recap after recovery.
 
 ```bash
 set -eu

@@ -17,7 +17,7 @@ public sealed class MongoCoordinationTests(MongoCoordinationTests.MongoFixture m
 
 	public sealed class MongoFixture : IAsyncLifetime
 	{
-		private readonly MongoDbContainer _container = new MongoDbBuilder().WithImage("mongo:8.0").Build();
+		private readonly MongoDbContainer _container = new MongoDbBuilder("mongo:8.0").Build();
 		public MongoClient Client { get; private set; } = null!;
 
 		public async ValueTask InitializeAsync()

@@ -27,7 +27,7 @@ window.ansibleUi = {
 
 ## Development
 
-Requirements: .NET 10 SDK, pnpm, Docker (for Aspire containers).
+Requirements: .NET 11 SDK, pnpm, Docker (for Aspire containers).
 
 ```bash
 cd back
@@ -44,6 +44,6 @@ Run Docker-backed Keycloak browser tests separately after installing Playwright 
 
 ```bash
 cd back/AnsibleUi.E2E
-pwsh bin/Debug/net10.0/playwright.ps1 install chromium
+pwsh bin/Debug/net11.0/playwright.ps1 install chromium
 dotnet test
 ```

@@ -51,11 +51,11 @@ front/
 deploy/build/                    Single-container image and deployment scripts
 ```
 
-Backend uses .NET 10, ASP.NET Core, Aspire 13, MongoDB, SSH.NET, SignalR, xUnit v3 (Microsoft Testing Platform), and Shouldly. Frontend uses React 19, TypeScript, Vite+, MUI 9, TanStack Query, Axios, `react-oidc-context`, React Router, SignalR, and Vitest.
+Backend uses .NET 11, ASP.NET Core, Aspire 17, MongoDB, SSH.NET, SignalR, xUnit v3 (Microsoft Testing Platform), and Shouldly. Frontend uses React 19, TypeScript, Vite+, MUI 9, TanStack Query, Axios, `react-oidc-context`, React Router, SignalR, and Vitest.
 
 ## Development commands
 
-Requirements: .NET 10 SDK, pnpm 12, and Docker for Aspire services. Node 26 matches container build.
+Requirements: .NET 11 SDK, pnpm 12, and Docker for Aspire services. Node 26 matches container build.
 
 Start complete local stack from `root/`:
 
@@ -80,7 +80,7 @@ dotnet test --project back/AnsibleUi.Adapters.Tests/AnsibleUi.Adapters.Tests.csp
 
 ```bash
 dotnet build back/AnsibleUi.E2E/AnsibleUi.E2E.csproj
-pwsh back/AnsibleUi.E2E/bin/Debug/net10.0/playwright.ps1 install chromium
+pwsh back/AnsibleUi.E2E/bin/Debug/net11.0/playwright.ps1 install chromium
 dotnet test --project back/AnsibleUi.E2E/AnsibleUi.E2E.csproj
 ```
 
@@ -245,6 +245,6 @@ Do not require a real Rebond, Git forge, managed host, or SSH key in unit tests.
 
 ## Deployment cautions
 
-`deploy/build/dockerfile` builds frontend with Node 26 and pnpm 12.5.1, publishes API with .NET 10, copies SPA into `wwwroot`, and runs one container on port 4000.
+`deploy/build/dockerfile` builds frontend with Node 26 and pnpm 12.5.1, publishes API with .NET 11, copies SPA into `wwwroot`, and runs one container on port 4000.
 
 `deploy/build/build.ps1` builds, pushes to an external registry, and deploys an external Helm chart from a machine-specific path. Run it only when user explicitly asks to publish/deploy. `deploy/build/docker-compose.yml` is not complete Rebond configuration; required SSH, Git, Ansible settings, and key mounts must still be supplied.

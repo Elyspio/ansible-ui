@@ -3,7 +3,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Projects;
 
 var builder = DistributedApplication.CreateBuilder(args);
 
@@ -31,7 +30,7 @@ const string clientId = "ansible-ui";
 
 // .NET API — receives the Mongo connection under the "MongoDB" key expected by the app,
 // plus OIDC bearer validation pointed at the local Keycloak realm.
-var api = builder.AddProject<AnsibleUi_Web>("api")
+var api = builder.AddDotnetProject("api", "../AnsibleUi.Web/AnsibleUi.Web.csproj")
 	.WithReference(mongodb, "MongoDB")
 	.WithReference(redis, "Redis")
 	.WithReplicas(apiReplicas)
