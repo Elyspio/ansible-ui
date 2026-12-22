@@ -10,6 +10,8 @@
 		<PackageReference Include="Aspire.Hosting.Keycloak" Version="17.0.2-preview.1.26615.6"/>
 		<PackageReference Include="Aspire.Hosting.MongoDB" Version="17.0.2"/>
 		<PackageReference Include="Aspire.Hosting.Redis" Version="17.0.2"/>
+		<!-- Transitive (Aspire.Hosting brings 18.1.0): pinned for CVE-2026-142212. -->
+		<PackageReference Include="YamlDotNet" Version="18.1.2"/>
 	</ItemGroup>
 
 	<PropertyGroup>
