@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import type { OpenedRevision } from "@/core/api/types";
 import {
+	createApprovalPasskey,
 	fromBase64Url,
 	openReview,
 	publicKeyFromAttestation,
@@ -95,4 +96,19 @@ it("extracts an importable P-256 key from an attestation", async () => {
 	const spki = new Uint8Array(await crypto.subtle.exportKey("spki", publicKey));
 	expect(publicKeyFromAttestation(attestation)).toEqual(spki);
 	expect(publicKeyFromAttestation(attestation.slice(0, -1))).toBeNull();
+
+	// Some password managers return the COSE key instead of the SubjectPublicKeyInfo.
+	const create = vi.fn().mockResolvedValue({
+		rawId: Uint8Array.from([1, 2]).buffer,
+		response: {
+			attestationObject: attestation.buffer,
+			getPublicKey: () => attestation.slice(2).buffer,
+		},
+	});
+	vi.stubGlobal("navigator", { credentials: { create } });
+	vi.stubGlobal("window", { location: { hostname: "ansible.example.org" } });
+	expect(await createApprovalPasskey("operator")).toEqual({
+		Id: "AQI",
+		PublicKey: btoa(String.fromCharCode(...spki)),
+	});
 });

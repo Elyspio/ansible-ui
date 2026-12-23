@@ -87,7 +87,7 @@ const SPKI_P256 = [
 	0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00, 0x04,
 ];
 
-/** Reads an ES256 key from the attestation, for password managers that do not implement getPublicKey. */
+/** Reads an ES256 key from the attestation: some password managers lack getPublicKey or return a COSE key from it. */
 export function publicKeyFromAttestation(attestation: Uint8Array): Uint8Array | null {
 	const matches = (expected: number[], offset: number) =>
 		expected.every((byte, index) => attestation[offset + index] === byte);
@@ -133,8 +133,8 @@ export async function createApprovalPasskey(operator: string): Promise<EnrolledP
 	if (!credential) throw new Error("aucune passkey créée");
 	const response = credential.response as AuthenticatorAttestationResponse;
 	const key =
-		(typeof response.getPublicKey === "function" ? response.getPublicKey() : null) ??
-		publicKeyFromAttestation(new Uint8Array(response.attestationObject));
+		publicKeyFromAttestation(new Uint8Array(response.attestationObject)) ??
+		(typeof response.getPublicKey === "function" ? response.getPublicKey() : null);
 	if (!key) throw new Error("ce gestionnaire de passkeys ne fournit pas de clé publique lisible");
 	return { Id: toBase64Url(credential.rawId), PublicKey: toBase64(key) };
 }
