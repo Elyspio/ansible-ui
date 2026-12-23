@@ -1,4 +1,5 @@
 using AnsibleUi.Web.Runner;
+using AnsibleUi.Web;
 using AnsibleUi.Adapters.MongoDB.Injections;
 using AnsibleUi.ServiceDefaults;
 using AnsibleUi.Sockets.Hubs;
@@ -16,6 +17,7 @@ builder.Configuration.AddJsonFile("appsettings.docker.json", true, true);
 builder.Configuration.AddJsonFile("appsettings.Local.json", true, true);
 
 builder.AddServiceDefaults();
+builder.Services.AddApiTelemetry();
 
 builder.Services.AddAnsibleUiDb(builder.Configuration);
 builder.Services.AddAnsibleUiSockets(builder.Configuration);

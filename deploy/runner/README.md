@@ -39,6 +39,8 @@ All human endpoints and SignalR require the configured operator, including inven
 
 Deploy the candidate API with the Helm chart in `deploy/runner/api` alongside the legacy API. Use a distinct release name, the same host as the SPA, and a dedicated Secret containing `appsettings.docker.json`, `conf.js` and `sign.pem`. Set Runner__SigningKeyPath in the JSON as Runner.SigningKeyPath with value `/run/runner/sign.pem`. Do not copy SSH or Forge credentials. Set image, pullSecret, secret and caConfigMap. Keep one replica unless a Redis backplane is configured.
 
+Set `otel.endpoint` to the collector's OTLP gRPC URL to export API telemetry under service name `ansible-ui`. Leave it empty to omit both telemetry environment variables. Verify with a recent API request. Health probes are excluded from tracing.
+
 With active=false the candidate receives the runner endpoint and preview-cookie API, SignalR and configuration requests. The worker reports its heartbeat every 15 seconds independently of Git publication. A gap exceeding 45 seconds is flagged in the sidebar. This indicates API contact, not successful playbook execution. Check the preview and both queues before promotion. Freeze submissions, drain the previous API, set active=true, promote the matching frontend via Argo and stop the retired API. For rollback first drain the new queue and stop the worker. Restore the legacy API, switch the route back and restore the previous SPA image. Keep the two queues separate.
 
 ## Approve new revisions
@@ -64,6 +66,8 @@ Approvals are kept in the approvals table of the journal, with their source. Cha
 Upgrade the API before the worker, which needs the new endpoints.
 
 ## Polling and recovery behavior
+
+HTTP 409 with `Git revision pending approval on the Rebond` means the worker reported a remote Git revision different from `ApprovedRevision`. Heartbeats can still succeed. Review the upstream changes before updating the pin on the Rebond and restarting the worker. A successful publication clears the conflict. Refresh alone cannot approve a revision.
 
 The worker checks the approved Git revision and republishes every two minutes. It reuses the inventory, facts and files for up to 20 minutes for the same revision, preserving the original host check times. An explicit refresh requests a fresh collection. Failed publications retry after 30, 60, 120, 240 and then 480 seconds. Refresh requests cannot bypass that delay. Previously signed jobs can still be acquired and must pass all local checks.
 
