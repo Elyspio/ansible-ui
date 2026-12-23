@@ -28,6 +28,8 @@ public sealed class RevisionGate(Journal journal, ApprovalOptions options, strin
 	/// <summary>Request replaced by a routine renewal. A proof already on its way stays valid until it expires.</summary>
 	private PendingRevision? _previous;
 
+	public bool IsPending => _review is not null;
+
 	/// <returns>Null when <paramref name="head" /> is approved, otherwise the request to show the operator.</returns>
 	public async Task<PendingRevision?> CheckAsync(string head, CancellationToken ct)
 	{

@@ -43,6 +43,8 @@ var files = new RepositoryFiles(commands, Options.Create(gitConfig),
 	Options.Create(new PublishedFilesOptions { AnsibleDirectory = relative == "." ? "" : relative }));
 // Without this section the pin alone decides and no change is described to the API.
 var approval = config.GetSection(ApprovalOptions.SectionName).Get<ApprovalOptions>()?.Validate();
+// Removing it cancels earlier approvals, even if it comes back later.
+if (approval is null && journal.ApprovedRevision(approved) != approved) journal.Approve(approved, approved, "config");
 var gate = approval is null ? null : new RevisionGate(journal, approval, approved, audience, async (known, head, token) =>
 {
 	// Cloning would check out the unapproved revision.
@@ -84,9 +86,10 @@ async Task ApproveAsync()
 	using var response = await http.PostAsync("proof", null, ct);
 	response.EnsureSuccessStatusCode();
 	if (response.StatusCode == HttpStatusCode.NoContent) return;
+	var decided = gate?.IsPending == true;
 	gate?.TryApprove((await response.Content.ReadFromJsonAsync<RevisionProof>(ct))!);
 	// Publish the approved revision, or the reason of the refusal, without waiting for the next check.
-	publications.RequestRefresh(force: true);
+	publications.RequestRefresh(force: decided);
 }
 
 async Task<Publication> CollectAsync(string revision)

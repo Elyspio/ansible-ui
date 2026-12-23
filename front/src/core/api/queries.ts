@@ -94,7 +94,7 @@ export function useRepositoryStatus() {
 export async function fetchPendingRevision() {
 	// The API answers 204 with an empty body when nothing is pending.
 	const { data } = await http.get<PendingRevision | "">("/api/repository/pending");
-	return data ? { ...data, ...(await openReview(data)) } : null;
+	return data ? openReview(data) : null;
 }
 
 export function usePendingRevision(enabled: boolean, approving: boolean) {

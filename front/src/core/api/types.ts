@@ -111,6 +111,9 @@ export interface PendingRevision {
 	error: string | null;
 }
 
+/** Pending revision whose content matches its challenge. */
+export type OpenedRevision = PendingRevision & { review: RevisionReview };
+
 /** WebAuthn assertion, base64url encoded. */
 export interface RevisionProof {
 	challenge: string;

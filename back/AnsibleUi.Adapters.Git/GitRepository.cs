@@ -66,6 +66,8 @@ public sealed partial class GitRepository(
 		var fields = RemoteFiles.SplitNul(names.StandardOutput).ToArray();
 		var all = fields.Chunk(2).Select(pair => new RevisionFile(pair[0], pair[1])).ToList();
 		string[] paths = watchedPaths.Count == 0 ? [] : [.. watchedPaths, .. GitFiles(watchedPaths)];
+		// A changed parent is a symlink, a submodule or a file: it redirects or removes the watched path.
+		paths = [.. paths, .. all.Select(file => file.Path).Where(path => paths.Any(p => p.StartsWith(path + "/", StringComparison.Ordinal)))];
 		var watched = all.Where(file => IsWatched(file.Path, paths)).ToList();
 
 		var log = await commands.ExecuteAsync(

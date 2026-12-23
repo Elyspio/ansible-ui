@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { http } from "./client";
 import { passkeyError, signApproval } from "@/core/webauthn/passkey";
 import { fetchPendingRevision, qk } from "./queries";
-import type { RepositoryStatus, Run } from "./types";
+import type { RepositoryStatus, RevisionReview, Run } from "./types";
 
 export interface SubmitRunRequest {
 	playbook: string;
@@ -62,22 +62,20 @@ export function useSynchronizeRepository() {
 	});
 }
 
-/** Approves the revision the operator reviewed, never a later one. */
+/** Approves the changes the operator reviewed, never others. */
 export function useApproveRevision() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (reviewed: string) => {
+		mutationFn: async (reviewed: RevisionReview) => {
 			// The Rebond renews its challenge regularly: sign the current one.
 			const pending = await qc.fetchQuery({
 				queryKey: qk.pendingRevision,
 				queryFn: fetchPendingRevision,
 				staleTime: 0,
 			});
-			if (pending?.revision !== reviewed)
-				throw new Error("la révision a changé, relisez les modifications");
 			let proof;
 			try {
-				proof = await signApproval(pending);
+				proof = await signApproval(reviewed, pending);
 			} catch (error) {
 				throw passkeyError(error);
 			}

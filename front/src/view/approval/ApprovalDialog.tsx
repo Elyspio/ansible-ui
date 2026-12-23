@@ -16,7 +16,7 @@ import { usePendingRevision } from "@/core/api/queries";
 import type { RevisionChanges } from "@/core/api/types";
 import { mono } from "@/config/theme";
 import { formatDateTime } from "@/core/format";
-import { DiffView } from "./DiffView";
+import { DiffView, revealInvisible } from "./DiffView";
 import { EnrollPasskeyDialog } from "./EnrollPasskeyDialog";
 
 export function ApprovalDialog({
@@ -31,14 +31,14 @@ export function ApprovalDialog({
 }) {
 	const open = revision !== null;
 	const { data, error } = usePendingRevision(open, approving);
-	const pending = data?.revision === revision ? data : null;
+	const pending = data?.review.revision === revision ? data : null;
 	const approve = useApproveRevision();
 	const { enqueueSnackbar } = useSnackbar();
 	const [enrolling, setEnrolling] = useState(false);
 
 	const submit = () => {
-		if (!revision) return;
-		approve.mutate(revision, {
+		if (!pending) return;
+		approve.mutate(pending.review, {
 			onError: (failure) =>
 				enqueueSnackbar(`Approbation impossible : ${errorMessage(failure)}`, {
 					variant: "error",
@@ -52,7 +52,7 @@ export function ApprovalDialog({
 				Approuver une révision
 				{pending && (
 					<Typography sx={{ color: "text.secondary", ...mono, fontSize: 12.5 }}>
-						{pending.base.slice(0, 12)} → {pending.revision.slice(0, 12)}
+						{pending.review.base.slice(0, 12)} → {pending.review.revision.slice(0, 12)}
 					</Typography>
 				)}
 			</DialogTitle>
@@ -82,8 +82,8 @@ export function ApprovalDialog({
 					</Alert>
 				)}
 				{pending &&
-					(pending.changes ? (
-						<Changes changes={pending.changes} />
+					(pending.review.changes ? (
+						<Changes changes={pending.review.changes} />
 					) : (
 						<Alert severity="warning">
 							Comparaison impossible sur le Rebond. Comparez les révisions dans la
@@ -121,10 +121,11 @@ function Changes({ changes }: { changes: RevisionChanges }) {
 			<Box component="ul" sx={{ m: 0, pl: 2.5 }}>
 				{changes.commits.map((commit) => (
 					<Typography key={commit.hash} component="li" sx={{ fontSize: 13 }}>
-						<Box component="code">{commit.hash.slice(0, 8)}</Box> {commit.subject}
+						<Box component="code">{commit.hash.slice(0, 8)}</Box>{" "}
+						{revealInvisible(commit.subject)}
 						<Box component="span" sx={{ color: "text.secondary" }}>
 							{" "}
-							· {commit.author}, {formatDateTime(commit.date)}
+							· {revealInvisible(commit.author)}, {formatDateTime(commit.date)}
 						</Box>
 					</Typography>
 				))}

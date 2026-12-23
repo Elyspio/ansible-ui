@@ -45,18 +45,16 @@ public sealed class RunnerStore(IMongoDatabase database, IRealtimeNotifier notif
 
 	public async Task RejectRevisionAsync(PendingRevision? pending, CancellationToken ct)
 	{
-		if (pending is not null)
-		{
-			// The worker repeats or renews its request. Keep a proof it has not taken yet.
-			var kept = await _state.UpdateOneAsync(s => s.Id == "current" && s.Unapproved && s.Proof != null &&
-				s.Pending!.Revision == pending.Revision,
+		await _state.UpdateOneAsync(s => s.Id == "current", Builders<State>.Update.SetOnInsert(s => s.Content, "")
+			.SetOnInsert(s => s.Updated, DateTime.UnixEpoch).SetOnInsert(s => s.Refresh, false), new UpdateOptions { IsUpsert = true }, ct);
+		// The worker repeats or renews its request: a proof it has not taken yet must survive, even one submitted right now.
+		var revision = pending?.Revision;
+		var reset = await _state.UpdateOneAsync(s => s.Id == "current" && (s.Proof == null || s.Pending!.Revision != revision),
+			Builders<State>.Update.Set(s => s.Unapproved, true).Set(s => s.Pending, pending)
+				.Set(s => s.Proof, null).Set(s => s.Approving, false).Set(s => s.Refresh, false), cancellationToken: ct);
+		if (reset.MatchedCount == 0)
+			await _state.UpdateOneAsync(s => s.Id == "current",
 				Builders<State>.Update.Set(s => s.Pending, pending).Set(s => s.Refresh, false), cancellationToken: ct);
-			if (kept.MatchedCount > 0) return;
-		}
-		await _state.UpdateOneAsync(s => s.Id == "current", Builders<State>.Update.Set(s => s.Unapproved, true)
-			.Set(s => s.Pending, pending).Set(s => s.Proof, null).Set(s => s.Approving, false).Set(s => s.Refresh, false)
-			.SetOnInsert(s => s.Content, "").SetOnInsert(s => s.Updated, DateTime.UnixEpoch),
-			new UpdateOptions { IsUpsert = true }, ct);
 		await notifier.RepositoryStatusChangedAsync(await GetStatusAsync(ct));
 	}
 

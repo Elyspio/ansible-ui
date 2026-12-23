@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import type { PendingRevision } from "@/core/api/types";
+import type { OpenedRevision } from "@/core/api/types";
 import {
 	fromBase64Url,
 	openReview,
@@ -10,7 +10,9 @@ import {
 
 afterEach(() => vi.unstubAllGlobals());
 
-const pending: PendingRevision = {
+const review = { revision: "b", base: "a", changes: null };
+const pending: OpenedRevision = {
+	review,
 	content: "{}",
 	challenge: "-_8",
 	relyingPartyId: "ansible.example.org",
@@ -34,7 +36,7 @@ it("asks for user verification with the enrolled passkey and relays the assertio
 	});
 	vi.stubGlobal("navigator", { credentials: { get } });
 
-	expect(await signApproval(pending)).toEqual({
+	expect(await signApproval(review, pending)).toEqual({
 		challenge: "-_8",
 		credentialId: "AQI",
 		clientData: "Aw",
@@ -50,18 +52,31 @@ it("asks for user verification with the enrolled passkey and relays the assertio
 	]);
 });
 
-it("opens only the review hashed in the challenge", async () => {
-	const content = '{"revision":"b","diff":"é"}';
+it("opens only the review hashed in the challenge and keeps that challenge", async () => {
+	const content = '{"revision":"b","challenge":"forged","note":"é"}';
 	const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(content));
 	const challenge = toBase64Url(hash);
-	expect(await openReview({ content, challenge })).toMatchObject({ revision: "b" });
-	await expect(openReview({ content: content.replace("b", "c"), challenge })).rejects.toThrow(
-		"ne correspondent pas",
-	);
+	const opened = await openReview({ ...pending, content, challenge });
+	expect([opened.review.revision, opened.challenge]).toEqual(["b", challenge]);
+	await expect(
+		openReview({ ...pending, content: content.replace("b", "c"), challenge }),
+	).rejects.toThrow("ne correspondent pas");
+});
+
+it("never signs changes the operator did not read", async () => {
+	const get = vi.fn();
+	vi.stubGlobal("navigator", { credentials: { get } });
+	const changes = { commits: [], files: [], otherFiles: 0, diff: "+other", truncated: false };
+	const swapped = { ...pending, review: { ...review, changes } };
+	await expect(signApproval(review, swapped)).rejects.toThrow("relisez-les");
+	await expect(signApproval(review, null)).rejects.toThrow("relisez-les");
+	expect(get).not.toHaveBeenCalled();
 });
 
 it("does not prompt when the Rebond has no passkey", async () => {
-	await expect(signApproval({ ...pending, credentialIds: [] })).rejects.toThrow("aucune passkey");
+	await expect(signApproval(review, { ...pending, credentialIds: [] })).rejects.toThrow(
+		"aucune passkey",
+	);
 });
 
 it("extracts an importable P-256 key from an attestation", async () => {

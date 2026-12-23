@@ -1,4 +1,9 @@
-import type { PendingRevision, RevisionProof, RevisionReview } from "@/core/api/types";
+import type {
+	OpenedRevision,
+	PendingRevision,
+	RevisionProof,
+	RevisionReview,
+} from "@/core/api/types";
 
 const ES256 = -7;
 const RS256 = -257;
@@ -25,17 +30,30 @@ export function passkeyError(error: unknown): unknown {
 }
 
 /** Refuses content that is not the one behind the challenge: the relay may be compromised. */
-export async function openReview(
-	pending: Pick<PendingRevision, "content" | "challenge">,
-): Promise<RevisionReview> {
+export async function openReview(pending: PendingRevision): Promise<OpenedRevision> {
 	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pending.content));
 	if (toBase64Url(digest) !== pending.challenge)
 		throw new Error("les modifications affichées ne correspondent pas à la demande du Rebond");
-	return JSON.parse(pending.content) as RevisionReview;
+	return { ...pending, review: JSON.parse(pending.content) as RevisionReview };
 }
 
-/** Signs the challenge of the Rebond. It alone verifies the result. */
-export async function signApproval(pending: PendingRevision): Promise<RevisionProof> {
+/** A renewal only changes the expiry and the nonce. */
+function sameReview(a: RevisionReview, b: RevisionReview): boolean {
+	const read = ({ revision, base, changes }: RevisionReview) =>
+		JSON.stringify([revision, base, changes]);
+	return read(a) === read(b);
+}
+
+/**
+ * Signs the current challenge of the Rebond, only for the review the operator read.
+ * The Rebond alone verifies the result.
+ */
+export async function signApproval(
+	reviewed: RevisionReview,
+	pending: OpenedRevision | null,
+): Promise<RevisionProof> {
+	if (!pending || !sameReview(reviewed, pending.review))
+		throw new Error("la révision ou ses modifications ont changé, relisez-les");
 	if (!pending.credentialIds.length || !pending.relyingPartyId)
 		throw new Error("aucune passkey enregistrée sur le Rebond");
 	const credential = (await navigator.credentials.get({

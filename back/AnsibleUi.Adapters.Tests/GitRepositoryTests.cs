@@ -73,6 +73,17 @@ public sealed class GitRepositoryTests
 	}
 
 	[Fact]
+	public async Task Compare_watches_a_parent_replaced_by_a_symlink()
+	{
+		var commands = new FakeCommands();
+		commands.Outputs["--name-status"] = "M\0env/inventory\0M\0env/other\0";
+		var changes = (await Create(commands).CompareAsync(Known, Head, ["env/inventory/hosts"], TestContext.Current.CancellationToken))!;
+		changes.Files.ShouldBe([new("M", "env/inventory")]);
+		changes.OtherFiles.ShouldBe(1);
+		commands.Scripts[^1].ShouldEndWith(" 'env/inventory/.gitattributes' 'env/inventory'");
+	}
+
+	[Fact]
 	public async Task Compare_reports_truncation_and_an_unknown_base()
 	{
 		var commands = new FakeCommands();
