@@ -1,14 +1,5 @@
 import { useState } from "react";
-import {
-	Alert,
-	Box,
-	Button,
-	Chip,
-	CircularProgress,
-	IconButton,
-	Tooltip,
-	Typography,
-} from "@mui/material";
+import { Alert, Box, Chip, CircularProgress, IconButton, Tooltip, Typography } from "@mui/material";
 import KeyRoundedIcon from "@mui/icons-material/KeyRounded";
 import SyncRoundedIcon from "@mui/icons-material/SyncRounded";
 import { useSynchronizeRepository } from "@/core/api/mutations";
@@ -82,21 +73,24 @@ export function RepositoryStatusPanel() {
 						sx={{ ...mono, fontSize: 10.5, maxWidth: 120 }}
 					/>
 				</Tooltip>
-				<Button
-					size="small"
-					startIcon={
-						data.isSynchronizing || synchronize.isPending ? (
-							<CircularProgress size={13} />
-						) : (
-							<SyncRoundedIcon />
-						)
-					}
-					disabled={data.isSynchronizing || synchronize.isPending}
-					onClick={() => synchronize.mutate()}
-					sx={{ minWidth: 0, fontSize: 11 }}
-				>
-					Synchroniser
-				</Button>
+				<Tooltip title="Synchroniser">
+					{/* A disabled button does not trigger its tooltip. */}
+					<span>
+						<IconButton
+							size="small"
+							color="primary"
+							aria-label="Synchroniser"
+							disabled={data.isSynchronizing || synchronize.isPending}
+							onClick={() => synchronize.mutate()}
+						>
+							{data.isSynchronizing || synchronize.isPending ? (
+								<CircularProgress size={16} />
+							) : (
+								<SyncRoundedIcon sx={{ fontSize: 16 }} />
+							)}
+						</IconButton>
+					</span>
+				</Tooltip>
 				<Tooltip title="Créer une passkey d’approbation">
 					<IconButton size="small" onClick={() => setEnrolling(true)}>
 						<KeyRoundedIcon sx={{ fontSize: 16 }} />

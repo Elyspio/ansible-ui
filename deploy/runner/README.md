@@ -52,7 +52,7 @@ While a revision awaits approval, the UI shows its commits and diff, keeps the p
 Enrol a passkey:
 
 1. Set RelyingPartyId to the hostname of the UI and Origin to its exact HTTPS origin, without a trailing slash.
-2. In the UI, select the key icon next to Synchroniser and create the passkey. The browser must trust the certificate of the UI.
+2. In the UI, select the key icon next to the synchronize icon and create the passkey. The browser must trust the certificate of the UI.
 3. Add the displayed entry to Approval.Credentials on the Rebond and restart the service. Do this only when you trust the API and the frontend: they could display another key.
 
 To revoke a passkey, delete its entry and restart. Revisions it already approved stay approved. ECDSA P-256 and RSA keys are accepted. The signature counter is ignored because synced passkeys keep it at zero.
