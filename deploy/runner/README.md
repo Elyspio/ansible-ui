@@ -67,7 +67,7 @@ Upgrade the API before the worker, which needs the new endpoints.
 
 ## Polling and recovery behavior
 
-HTTP 409 with `Git revision pending approval on the Rebond` means the worker reported a remote Git revision different from `ApprovedRevision`. Heartbeats can still succeed. Review the upstream changes before updating the pin on the Rebond and restarting the worker. A successful publication clears the conflict. Refresh alone cannot approve a revision.
+HTTP 409 with `Git revision pending approval` on a new Run means the last remote revision reported by the worker is not approved. Heartbeats still succeed and the previous publication stays readable. [Approve the revision](#approve-new-revisions). Refresh alone cannot approve it.
 
 The worker checks the approved Git revision and republishes every two minutes. It reuses the inventory, facts and files for up to 20 minutes for the same revision, preserving the original host check times. An explicit refresh requests a fresh collection. Failed publications retry after 30, 60, 120, 240 and then 480 seconds. Refresh requests cannot bypass that delay. Previously signed jobs can still be acquired and must pass all local checks.
 
