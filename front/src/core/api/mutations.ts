@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { http } from "./client";
-import { qk } from "./queries";
-import type { RepositoryStatus, Run } from "./types";
+import { passkeyError, signApproval } from "@/core/webauthn/passkey";
+import { fetchPendingRevision, qk } from "./queries";
+import type { RepositoryStatus, RevisionReview, Run } from "./types";
 
 export interface SubmitRunRequest {
 	playbook: string;
@@ -58,6 +59,30 @@ export function useSynchronizeRepository() {
 			void qc.invalidateQueries({ queryKey: qk.inventory });
 			void qc.invalidateQueries({ queryKey: qk.files, exact: true });
 		},
+	});
+}
+
+/** Approves the changes the operator reviewed, never others. */
+export function useApproveRevision() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (reviewed: RevisionReview) => {
+			// The Rebond renews its challenge regularly: sign the current one.
+			const pending = await qc.fetchQuery({
+				queryKey: qk.pendingRevision,
+				queryFn: fetchPendingRevision,
+				staleTime: 0,
+			});
+			let proof;
+			try {
+				proof = await signApproval(reviewed, pending);
+			} catch (error) {
+				throw passkeyError(error);
+			}
+			return (await http.post<RepositoryStatus>("/api/repository/approve", proof)).data;
+		},
+		onSuccess: (status) => qc.setQueryData(qk.repository, status),
+		onError: () => void qc.invalidateQueries({ queryKey: qk.pendingRevision }),
 	});
 }
 

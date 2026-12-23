@@ -24,6 +24,10 @@ Pour protéger la file contre un accès en écriture MongoDB, signer chaque auto
 
 Le manifeste comprend audience, RunId, iss, sub, SHA complet, playbook, Limit, Check, Diff et expiration. Consommer le nonce et le RunId dans une transaction SQLite durable avant création du processus. Toute répétition exige une nouvelle approbation. Vérifier les cibles et options contre la politique locale. Aucun argument libre, script ou chemin choisi par le serveur. L’écriture en base permet encore de supprimer ou retarder des travaux et falsifier leur historique.
 
+### Approbation des révisions par passkey
+
+Le Rebond applique déjà ce modèle aux nouvelles révisions Git. Voir `deploy/runner/README.md`, section Approve new revisions. La vérification tient en une classe, `PasskeyVerifier`, sur les primitives de .NET : le Rebond détient les accès aux machines, une bibliothèque WebAuthn complète y ajouterait des dépendances surtout utiles à l’enregistrement et aux attestations. L’approbation de chaque Run, décrite ci-dessous, reste une option.
+
 ### Option renforcée pour une API compromise
 
 Une API qui possède la clé de signature peut produire un ordre valide. Pour les Runs sensibles, exiger en plus une approbation humaine vérifiable sur le Rebond. Enregistrer une passkey dédiée à l’application, avec clé publique et identifiant validés hors bande sur le Rebond. L’ajout, la récupération et la rotation nécessitent une action humaine indépendante de MongoDB et de l’API.

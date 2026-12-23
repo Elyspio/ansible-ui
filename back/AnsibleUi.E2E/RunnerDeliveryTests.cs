@@ -101,12 +101,55 @@ public sealed class RunnerDeliveryTests(MongoCoordinationTests.MongoFixture mong
 			var old = new Run { Playbook = run.Playbook, RequestedBy = "old", Options = new(), CreatedAt = DateTime.UtcNow.AddDays(-1) };
 			await database.GetCollection<Run>("runs").InsertOneAsync(old, cancellationToken: ct);
 			(await repo.ListAsync(3, 1, ct)).Single().Id.ShouldBe(old.Id);
-			await store.RejectRevisionAsync(ct);
+			await store.RejectRevisionAsync(null, ct);
 			(await store.GetStatusAsync(ct)).IsDegraded.ShouldBeTrue();
 			var denied = await Should.ThrowAsync<AnsibleUi.Abstractions.Exceptions.HttpException>(() => signer.AuthorizeAsync(run, user, ct));
 			denied.StatusCode.ShouldBe(409);
 		}
 		finally { File.Delete(path); }
+	}
+
+	[Fact]
+	public async Task Pending_revision_keeps_the_publication_and_relays_one_proof()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var store = new RunnerStore(mongo.Client.GetDatabase($"approval-{Guid.NewGuid():N}"), new Events());
+		var pending = new PendingRevision("new", "content", "challenge", DateTime.UtcNow.AddMinutes(10), "ansible.example.org", ["credential"]);
+		var proof = new RevisionProof("challenge", "credential", "client", "authenticator", "signature");
+
+		await store.RejectRevisionAsync(pending, ct);
+		(await Should.ThrowAsync<AnsibleUi.Abstractions.Exceptions.HttpException>(() => store.GetSnapshotAsync(ct))).StatusCode.ShouldBe(503);
+
+		await store.PublishAsync(new(new("old", [], new([], [])), []), ct);
+		(await store.GetPendingRevisionAsync(ct)).ShouldBeNull();
+		await store.SynchronizeAsync(ct);
+		await store.RejectRevisionAsync(pending, ct);
+		(await store.RefreshAsync(ct)).ShouldBeFalse();
+		(await store.GetSnapshotAsync(ct)).Revision.ShouldBe("old");
+		var read = (await store.GetPendingRevisionAsync(ct))!;
+		read.Content.ShouldBe("content");
+		read.CredentialIds.ShouldBe(["credential"]);
+		var status = await store.GetStatusAsync(ct);
+		(status.Revision, status.PendingRevision, status.IsApproving).ShouldBe(("old", "new", false));
+
+		(await Should.ThrowAsync<AnsibleUi.Abstractions.Exceptions.HttpException>(
+			() => store.SubmitProofAsync(proof with { Challenge = "other" }, ct))).StatusCode.ShouldBe(409);
+		(await store.HasProofAsync(ct)).ShouldBeFalse();
+		(await store.SubmitProofAsync(proof, ct)).IsApproving.ShouldBeTrue();
+		// The worker repeating or renewing its request must not lose the proof.
+		await store.RejectRevisionAsync(pending with { Challenge = "renewed" }, ct);
+		(await store.HasProofAsync(ct)).ShouldBeTrue();
+		(await store.TakeProofAsync(ct)).ShouldBe(proof);
+		(await store.TakeProofAsync(ct)).ShouldBeNull();
+		// The worker never received it: the operator must be able to sign again.
+		await store.RejectRevisionAsync(pending, ct);
+		(await store.GetStatusAsync(ct)).IsApproving.ShouldBeFalse();
+
+		await store.RejectRevisionAsync(pending with { Challenge = "next", Error = "refused" }, ct);
+		(await store.GetStatusAsync(ct)).IsApproving.ShouldBeFalse();
+		(await store.GetPendingRevisionAsync(ct))!.Error.ShouldBe("refused");
+		await store.RejectRevisionAsync(pending with { Challenge = "expired", Expires = DateTime.UtcNow.AddSeconds(-1) }, ct);
+		await Should.ThrowAsync<AnsibleUi.Abstractions.Exceptions.HttpException>(() => store.SubmitProofAsync(proof with { Challenge = "expired" }, ct));
 	}
 
 	private sealed class Events : IRealtimeNotifier

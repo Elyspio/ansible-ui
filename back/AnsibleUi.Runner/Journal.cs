@@ -18,6 +18,8 @@ public sealed class Journal : IDisposable
 			PRAGMA synchronous=FULL;
 			CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, attempt TEXT NOT NULL, exit INTEGER, done INTEGER DEFAULT 0);
 			CREATE TABLE IF NOT EXISTS logs(id TEXT, seq INTEGER, chunk TEXT, PRIMARY KEY(id,seq));
+			CREATE TABLE IF NOT EXISTS approvals(id INTEGER PRIMARY KEY, pin TEXT NOT NULL, revision TEXT NOT NULL,
+				source TEXT NOT NULL, at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 			UPDATE jobs SET exit=-3 WHERE exit IS NULL;
 			""");
 	}
@@ -32,6 +34,26 @@ public sealed class Journal : IDisposable
 			return cmd.ExecuteNonQuery();
 		}
 	}
+
+	/// <summary>Latest approval, unless the operator changed the configured pin since.</summary>
+	public string ApprovedRevision(string pin)
+	{
+		lock (_gate)
+		{
+			using (var cmd = _db.CreateCommand())
+			{
+				cmd.CommandText = "SELECT pin, revision FROM approvals ORDER BY id DESC LIMIT 1";
+				using var reader = cmd.ExecuteReader();
+				if (reader.Read() && reader.GetString(0) == pin) return reader.GetString(1);
+			}
+			Approve(pin, pin, "config");
+			return pin;
+		}
+	}
+
+	/// <summary>Rows are only added, which keeps the history of approvals.</summary>
+	public void Approve(string pin, string revision, string source) =>
+		Execute("INSERT INTO approvals(pin,revision,source) VALUES(@p0,@p1,@p2)", pin, revision, source);
 
 	public bool Begin(Guid id, Guid attempt) =>
 		Execute("INSERT OR IGNORE INTO jobs(id,attempt) VALUES(@p0,@p1)", id, attempt) == 1;

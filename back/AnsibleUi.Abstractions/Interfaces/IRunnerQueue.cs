@@ -4,7 +4,11 @@ namespace AnsibleUi.Abstractions.Interfaces;
 
 public interface IRunnerQueue
 {
-	Task RejectRevisionAsync(CancellationToken ct);
+	/// <param name="pending">Null for workers that cannot describe the revision.</param>
+	Task RejectRevisionAsync(PendingRevision? pending, CancellationToken ct);
+	Task<bool> HasProofAsync(CancellationToken ct);
+	/// <summary>Hands the submitted proof over once.</summary>
+	Task<RevisionProof?> TakeProofAsync(CancellationToken ct);
 	Task HeartbeatAsync(CancellationToken ct);
 	Task PublishAsync(Publication publication, CancellationToken ct);
 	Task<(Assignment? Assignment, bool Refresh)> AcquireAsync(CancellationToken ct);

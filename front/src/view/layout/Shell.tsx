@@ -21,6 +21,7 @@ import LightModeRoundedIcon from "@mui/icons-material/LightModeRounded";
 import { appVersion } from "@/config/runtime";
 import { mono, type Mode } from "@/config/theme";
 import { useAuth } from "@/core/auth/useAuth";
+import { ApprovalBanner } from "@/view/approval/ApprovalBanner";
 import { RepositoryStatusPanel } from "./RepositoryStatusPanel";
 
 const NAV = [
@@ -139,6 +140,7 @@ export function Shell({
 				component="main"
 				sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}
 			>
+				<ApprovalBanner />
 				{children}
 			</Box>
 		</Box>

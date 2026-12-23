@@ -22,6 +22,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\AnsibleUi.Runner\AnsibleUi.Runner.csproj" />
     <ProjectReference Include="..\AnsibleUi.AppHost\AnsibleUi.AppHost.csproj" />
     <ProjectReference Include="..\AnsibleUi.Web\AnsibleUi.Web.csproj" />
   </ItemGroup>

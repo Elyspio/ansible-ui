@@ -1,7 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
+import { openReview } from "@/core/webauthn/passkey";
 import { http } from "./client";
 import type {
 	Inventory,
+	PendingRevision,
 	Playbook,
 	PublishedFiles,
 	RepositoryFile,
@@ -16,6 +18,7 @@ export const qk = {
 	inventory: ["inventory"] as const,
 	hostVars: (host: string) => ["inventory", "hosts", host, "vars"] as const,
 	repository: ["repository"] as const,
+	pendingRevision: ["pending-revision"] as const,
 	files: ["files"] as const,
 	file: (revision: string, path: string) => ["files", revision, path] as const,
 	addHostSource: (id: string | null, revision: string | undefined) =>
@@ -85,6 +88,21 @@ export function useRepositoryStatus() {
 		queryKey: qk.repository,
 		refetchInterval: 15000,
 		queryFn: async () => (await http.get<RepositoryStatus>("/api/repository/status")).data,
+	});
+}
+
+export async function fetchPendingRevision() {
+	// The API answers 204 with an empty body when nothing is pending.
+	const { data } = await http.get<PendingRevision | "">("/api/repository/pending");
+	return data ? openReview(data) : null;
+}
+
+export function usePendingRevision(enabled: boolean, approving: boolean) {
+	return useQuery({
+		queryKey: qk.pendingRevision,
+		queryFn: fetchPendingRevision,
+		enabled,
+		refetchInterval: approving ? 3000 : 30000,
 	});
 }
 

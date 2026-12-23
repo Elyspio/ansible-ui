@@ -8,7 +8,8 @@ namespace AnsibleUi.Adapters.MongoDB.Repositories;
 
 public sealed class RunnerStore(IMongoDatabase database, IRealtimeNotifier notifier) : IRunnerQueue, IPublishedRepository, IRepositoryFiles
 {
-	public sealed record State(string Id, DateTime Updated, string Content, bool Refresh, bool Unapproved = false)
+	public sealed record State(string Id, DateTime Updated, string Content, bool Refresh, bool Unapproved = false,
+		PendingRevision? Pending = null, RevisionProof? Proof = null, bool Approving = false)
 	{
 		[global::MongoDB.Bson.Serialization.Attributes.BsonIgnore]
 		public Publication Publication => JsonSerializer.Deserialize<Publication>(Content)!;
@@ -34,20 +35,50 @@ public sealed class RunnerStore(IMongoDatabase database, IRealtimeNotifier notif
 
 	public async Task<State> ReadAsync(CancellationToken ct)
 	{
-		var state = await _state.Find(x => x.Id == "current").FirstOrDefaultAsync(ct) ?? throw new HttpException(503, "Waiting for Rebond");
-		if (state.Unapproved) throw HttpException.Conflict("Git revision pending approval on the Rebond");
-		return state;
+		var state = await _state.Find(x => x.Id == "current").FirstOrDefaultAsync(ct);
+		// While a revision awaits approval the previous publication stays readable. JobSigner refuses new Runs.
+		return state is { Content.Length: > 0 } ? state : throw new HttpException(503, "Waiting for Rebond");
 	}
 
 	public async Task<bool> RefreshAsync(CancellationToken ct) =>
 		await _state.Find(x => x.Id == "current" && !x.Refresh).AnyAsync(ct) == false;
 
-	public async Task RejectRevisionAsync(CancellationToken ct)
+	public async Task RejectRevisionAsync(PendingRevision? pending, CancellationToken ct)
 	{
-		await _state.UpdateOneAsync(s => s.Id == "current", Builders<State>.Update.Set(s => s.Unapproved, true)
-			.SetOnInsert(s => s.Content, "").SetOnInsert(s => s.Updated, DateTime.UnixEpoch),
+		await _state.UpdateOneAsync(s => s.Id == "current", Builders<State>.Update.SetOnInsert(s => s.Content, "")
+			.SetOnInsert(s => s.Updated, DateTime.UnixEpoch).SetOnInsert(s => s.Refresh, false).SetOnInsert(s => s.Unapproved, true),
 			new UpdateOptions { IsUpsert = true }, ct);
+		// The worker repeats or renews its request: a proof it has not taken yet must survive, even one submitted right now.
+		var revision = pending?.Revision;
+		var reset = await _state.UpdateOneAsync(s => s.Id == "current" && (s.Proof == null || s.Pending!.Revision != revision),
+			Builders<State>.Update.Set(s => s.Unapproved, true).Set(s => s.Pending, pending)
+				.Set(s => s.Proof, null).Set(s => s.Approving, false).Set(s => s.Refresh, false), cancellationToken: ct);
+		if (reset.MatchedCount == 0)
+			await _state.UpdateOneAsync(s => s.Id == "current",
+				Builders<State>.Update.Set(s => s.Pending, pending).Set(s => s.Refresh, false), cancellationToken: ct);
+		await notifier.RepositoryStatusChangedAsync(await GetStatusAsync(ct));
 	}
+
+	public async Task<PendingRevision?> GetPendingRevisionAsync(CancellationToken ct = default) =>
+		(await _state.Find(s => s.Id == "current" && s.Unapproved).FirstOrDefaultAsync(ct))?.Pending;
+
+	public async Task<RepositoryStatus> SubmitProofAsync(RevisionProof proof, CancellationToken ct = default)
+	{
+		var submitted = await _state.UpdateOneAsync(s => s.Id == "current" && s.Unapproved &&
+			s.Pending!.Challenge == proof.Challenge && s.Pending.Expires > DateTime.UtcNow,
+			Builders<State>.Update.Set(s => s.Proof, proof).Set(s => s.Approving, true), cancellationToken: ct);
+		if (submitted.MatchedCount == 0) throw HttpException.Conflict("Approval request expired, review the current revision");
+		var status = await GetStatusAsync(ct);
+		await notifier.RepositoryStatusChangedAsync(status);
+		return status;
+	}
+
+	public Task<bool> HasProofAsync(CancellationToken ct) =>
+		_state.Find(s => s.Id == "current" && s.Proof != null).AnyAsync(ct);
+
+	public async Task<RevisionProof?> TakeProofAsync(CancellationToken ct) =>
+		(await _state.FindOneAndUpdateAsync(s => s.Id == "current" && s.Proof != null,
+			Builders<State>.Update.Set(s => s.Proof, null), cancellationToken: ct))?.Proof;
 
 	public async Task PublishAsync(Publication publication, CancellationToken ct)
 	{
@@ -71,9 +102,15 @@ public sealed class RunnerStore(IMongoDatabase database, IRealtimeNotifier notif
 		var pulse = await _pulse.Find(p => p.Id == "current").FirstOrDefaultAsync(ct);
 		var initial = RepositoryStatus.Initial with { LastHeartbeatAt = pulse?.At };
 		if (state is null) return initial;
-		if (state.Unapproved) return initial with { IsDegraded = true, Error = "Git revision pending approval on the Rebond" };
-		var sha = state.Publication.Snapshot.Revision;
+		var sha = state.Content.Length > 0 ? state.Publication.Snapshot.Revision : null;
 		var active = await Runs.Find(r => r.Active && r.Status == RunStatus.Running).Project<Run>(WithoutOutput).FirstOrDefaultAsync(ct);
+		if (state.Unapproved)
+			return initial with
+			{
+				Revision = sha, RemoteRevision = state.Pending?.Revision, LastSynchronizedAt = sha is null ? null : state.Updated,
+				IsSynchronizing = state.Refresh, IsRunningPlaybook = active is not null, IsDegraded = true,
+				Error = "Git revision pending approval", PendingRevision = state.Pending?.Revision, IsApproving = state.Approving
+			};
 		var stale = active is null ? state.Updated < DateTime.UtcNow.AddMinutes(-5) : active.LastContact < DateTime.UtcNow.AddSeconds(-30);
 		return new(sha, sha, state.Updated, state.Updated, state.Refresh, active is not null, stale, stale ? "Publication or run progress is stale" : null, pulse?.At);
 	}

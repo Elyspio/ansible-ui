@@ -23,7 +23,7 @@ Set these API environment variables on every replica.
 - Runner__TokenSha256 and Runner__SigningKeyPath pointing respectively to the hex digest and mounted private PEM path.
 - ConnectionStrings__MongoDB and, for multiple replicas, ConnectionStrings__Redis.
 
-Match Issuer, Subject and Audience in the local config. Pin the full reviewed Git commit, update the pin and restart the service after review of each new revision. Publish only a dedicated clean checkout. The adapter resets tracked files to the configured branch. Keep secrets outside Git and the checkout. Supply SSH identities and known_hosts under the service home, read-only Git permissions and a Vault password file outside the checkout. Check dependencies and delegated tasks on each revision. An empty string in AllowedLimits explicitly permits the whole inventory. Limit is a literal list of approved Ansible patterns. Diff defaults to disabled.
+Match Issuer, Subject and Audience in the local config. Pin the full reviewed Git commit in ApprovedRevision. Later revisions follow [Approve new revisions](#approve-new-revisions). Publish only a dedicated clean checkout. The adapter resets tracked files to the configured branch. Keep secrets outside Git and the checkout. Supply SSH identities and known_hosts under the service home, read-only Git permissions and a Vault password file outside the checkout. Check dependencies and delegated tasks on each revision. An empty string in AllowedLimits explicitly permits the whole inventory. Limit is a literal list of approved Ansible patterns. Diff defaults to disabled.
 
 ## Cutover and recovery
 
@@ -43,9 +43,31 @@ Set `otel.endpoint` to the collector's OTLP gRPC URL to export API telemetry und
 
 With active=false the candidate receives the runner endpoint and preview-cookie API, SignalR and configuration requests. The worker reports its heartbeat every 15 seconds independently of Git publication. A gap exceeding 45 seconds is flagged in the sidebar. This indicates API contact, not successful playbook execution. Check the preview and both queues before promotion. Freeze submissions, drain the previous API, set active=true, promote the matching frontend via Argo and stop the retired API. For rollback first drain the new queue and stop the worker. Restore the legacy API, switch the route back and restore the previous SPA image. Keep the two queues separate.
 
+## Approve new revisions
+
+The worker only uses a revision approved on the Rebond. ApprovedRevision is the starting point. The optional Approval section of the local config lets the operator approve later revisions from the UI with a passkey. Without that section the pin alone decides, no change is sent to the API and earlier approvals are cancelled: update ApprovedRevision and restart the service after each review.
+
+While a revision awaits approval, the UI shows its commits and diff, keeps the previous publication readable and refuses new Runs. The worker, not the API, verifies the passkey: signature, exact origin, relying party, user verification and a challenge bound to the exact commit and diff. The frontend also checks that binding before showing the changes. A challenge is valid for 10 minutes and once. Restarting the worker cancels it. If upstream moves before the approval, the new revision needs its own.
+
+Enrol a passkey:
+
+1. Set RelyingPartyId to the hostname of the UI and Origin to its exact HTTPS origin, without a trailing slash.
+2. In the UI, select the key icon next to Synchroniser and create the passkey. The browser must trust the certificate of the UI.
+3. Add the displayed entry to Approval.Credentials on the Rebond and restart the service. Do this only when you trust the API and the frontend: they could display another key.
+
+To revoke a passkey, delete its entry and restart. Revisions it already approved stay approved. ECDSA P-256 and RSA keys are accepted. The signature counter is ignored because synced passkeys keep it at zero.
+
+WatchedPaths lists files or directories relative to the repository root. The worker approves a revision by itself when none of them changed since the last approved revision. A change to the root `.gitmodules`, or to a `.gitattributes` in a parent directory of a watched path, also needs approval. List every path the allowed playbooks read, including targets of symlinks and relative paths outside the Ansible directory. Leave the list empty to approve every revision by hand.
+
+The diff covers the watched paths and is stored in MongoDB until the next publication. It can show files outside the Ansible directory, so check them for secrets. Full lines of Vault ciphertext are masked and long diffs are truncated with a warning.
+
+Approvals are kept in the approvals table of the journal, with their source. Changing ApprovedRevision overrides them. Restarting with the value already configured does not: to cancel later approvals in that case, remove the Approval section and restart. They stay cancelled if you restore it. A compromised frontend could show a false diff before you sign. If you suspect it, review in the forge and set ApprovedRevision by hand.
+
+Upgrade the API before the worker, which needs the new endpoints.
+
 ## Polling and recovery behavior
 
-HTTP 409 with `Git revision pending approval on the Rebond` means the worker reported a remote Git revision different from `ApprovedRevision`. Heartbeats can still succeed. Review the upstream changes before updating the pin on the Rebond and restarting the worker. A successful publication clears the conflict. Refresh alone cannot approve a revision.
+HTTP 409 with `Git revision pending approval` on a new Run means the last remote revision reported by the worker is not approved. Heartbeats still succeed and the previous publication stays readable. [Approve the revision](#approve-new-revisions). Refresh alone cannot approve it.
 
 The worker checks the approved Git revision and republishes every two minutes. It reuses the inventory, facts and files for up to 20 minutes for the same revision, preserving the original host check times. An explicit refresh requests a fresh collection. Failed publications retry after 30, 60, 120, 240 and then 480 seconds. Refresh requests cannot bypass that delay. Previously signed jobs can still be acquired and must pass all local checks.
 
