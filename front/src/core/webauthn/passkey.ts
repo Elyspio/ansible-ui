@@ -38,7 +38,7 @@ export async function openReview(pending: PendingRevision): Promise<OpenedRevisi
 }
 
 /** A renewal only changes the expiry and the nonce. */
-function sameReview(a: RevisionReview, b: RevisionReview): boolean {
+export function sameReview(a: RevisionReview, b: RevisionReview): boolean {
 	const read = ({ revision, base, changes }: RevisionReview) =>
 		JSON.stringify([revision, base, changes]);
 	return read(a) === read(b);

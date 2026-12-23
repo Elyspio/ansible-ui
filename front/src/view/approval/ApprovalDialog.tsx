@@ -13,7 +13,8 @@ import KeyRoundedIcon from "@mui/icons-material/KeyRounded";
 import { useSnackbar } from "notistack";
 import { errorMessage, useApproveRevision } from "@/core/api/mutations";
 import { usePendingRevision } from "@/core/api/queries";
-import type { RevisionChanges } from "@/core/api/types";
+import type { RevisionChanges, RevisionReview } from "@/core/api/types";
+import { sameReview } from "@/core/webauthn/passkey";
 import { mono } from "@/config/theme";
 import { formatDateTime } from "@/core/format";
 import { DiffView, revealInvisible } from "./DiffView";
@@ -31,14 +32,20 @@ export function ApprovalDialog({
 }) {
 	const open = revision !== null;
 	const { data, error } = usePendingRevision(open, approving);
-	const pending = data?.review.revision === revision ? data : null;
+	// Frozen while the dialog is open: a refresh must never replace what the operator is reading.
+	const [review, setReview] = useState<RevisionReview | null>(null);
+	if (open && !review && data?.review.revision === revision) setReview(data.review);
+	if (!open && review) setReview(null);
+	const changed =
+		!!data && (review ? !sameReview(review, data.review) : data.review.revision !== revision);
+	const enrolled = !!data?.credentialIds.length;
 	const approve = useApproveRevision();
 	const { enqueueSnackbar } = useSnackbar();
 	const [enrolling, setEnrolling] = useState(false);
 
 	const submit = () => {
-		if (!pending) return;
-		approve.mutate(pending.review, {
+		if (!review) return;
+		approve.mutate(review, {
 			onError: (failure) =>
 				enqueueSnackbar(`Approbation impossible : ${errorMessage(failure)}`, {
 					variant: "error",
@@ -50,26 +57,26 @@ export function ApprovalDialog({
 		<Dialog open={open} onClose={onClose} fullWidth maxWidth="lg">
 			<DialogTitle>
 				Approuver une révision
-				{pending && (
+				{review && (
 					<Typography sx={{ color: "text.secondary", ...mono, fontSize: 12.5 }}>
-						{pending.review.base.slice(0, 12)} → {pending.review.revision.slice(0, 12)}
+						{review.base.slice(0, 12)} → {review.revision.slice(0, 12)}
 					</Typography>
 				)}
 			</DialogTitle>
 			<DialogContent sx={{ display: "grid", gap: 2, alignContent: "start" }}>
 				{error && <Alert severity="error">{errorMessage(error)}</Alert>}
-				{data && !pending && (
+				{changed && (
 					<Alert severity="warning">
-						Une autre révision est arrivée. Fermez cette fenêtre, puis relisez les
-						modifications.
+						La révision ou ses modifications ont changé. Fermez cette fenêtre, puis
+						relisez-les.
 					</Alert>
 				)}
-				{pending?.error && !approving && (
+				{data?.error && !approving && (
 					<Alert severity="error">
-						Le Rebond a refusé la dernière approbation : {pending.error}
+						Le Rebond a refusé la dernière approbation : {data.error}
 					</Alert>
 				)}
-				{pending && !pending.credentialIds.length && (
+				{review && !enrolled && (
 					<Alert
 						severity="info"
 						action={
@@ -81,9 +88,9 @@ export function ApprovalDialog({
 						Aucune passkey n’est enregistrée sur le Rebond.
 					</Alert>
 				)}
-				{pending &&
-					(pending.review.changes ? (
-						<Changes changes={pending.review.changes} />
+				{review &&
+					(review.changes ? (
+						<Changes changes={review.changes} />
 					) : (
 						<Alert severity="warning">
 							Comparaison impossible sur le Rebond. Comparez les révisions dans la
@@ -98,7 +105,7 @@ export function ApprovalDialog({
 				<Button
 					variant="contained"
 					startIcon={<KeyRoundedIcon />}
-					disabled={!pending?.credentialIds.length}
+					disabled={!review || changed || !enrolled}
 					loading={approve.isPending || approving}
 					onClick={submit}
 				>

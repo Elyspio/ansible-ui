@@ -43,8 +43,8 @@ var files = new RepositoryFiles(commands, Options.Create(gitConfig),
 	Options.Create(new PublishedFilesOptions { AnsibleDirectory = relative == "." ? "" : relative }));
 // Without this section the pin alone decides and no change is described to the API.
 var approval = config.GetSection(ApprovalOptions.SectionName).Get<ApprovalOptions>()?.Validate();
-// Removing it cancels earlier approvals, even if it comes back later.
-if (approval is null && journal.ApprovedRevision(approved) != approved) journal.Approve(approved, approved, "config");
+// Record a changed pin even when Git is unreachable. Removing the section cancels earlier approvals for good.
+if (journal.ApprovedRevision(approved) != approved && approval is null) journal.Approve(approved, approved, "config");
 var gate = approval is null ? null : new RevisionGate(journal, approval, approved, audience, async (known, head, token) =>
 {
 	// Cloning would check out the unapproved revision.

@@ -46,7 +46,8 @@ public sealed class RunnerStore(IMongoDatabase database, IRealtimeNotifier notif
 	public async Task RejectRevisionAsync(PendingRevision? pending, CancellationToken ct)
 	{
 		await _state.UpdateOneAsync(s => s.Id == "current", Builders<State>.Update.SetOnInsert(s => s.Content, "")
-			.SetOnInsert(s => s.Updated, DateTime.UnixEpoch).SetOnInsert(s => s.Refresh, false), new UpdateOptions { IsUpsert = true }, ct);
+			.SetOnInsert(s => s.Updated, DateTime.UnixEpoch).SetOnInsert(s => s.Refresh, false).SetOnInsert(s => s.Unapproved, true),
+			new UpdateOptions { IsUpsert = true }, ct);
 		// The worker repeats or renews its request: a proof it has not taken yet must survive, even one submitted right now.
 		var revision = pending?.Revision;
 		var reset = await _state.UpdateOneAsync(s => s.Id == "current" && (s.Proof == null || s.Pending!.Revision != revision),

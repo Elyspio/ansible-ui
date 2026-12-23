@@ -81,13 +81,22 @@ public sealed class KeycloakE2ETests
 			RelyingPartyId = "localhost", Origin = new Uri(page.Url).GetLeftPart(UriPartial.Authority), Credentials = [passkey]
 		}.Validate();
 		using var journal = new Journal(":memory:");
-		var gate = new RevisionGate(journal, options, "known", "test", (_, _, _) => Task.FromResult<RevisionChanges?>(
-			new([new("next", "Ada", "2026-01-01T00:00:00Z", "Change the site")], [new("M", "site.yml")], 0, "diff --git a/site.yml b/site.yml\n@@ -1 +1 @@\n-old line\n+changed line", false)), TimeProvider.System);
+		RevisionGate Gate(string diff) => new(journal, options, "known", "test", (_, _, _) => Task.FromResult<RevisionChanges?>(
+			new([new("next", "Ada", "2026-01-01T00:00:00Z", "Change the site")], [new("M", "site.yml")], 0, diff, false)), TimeProvider.System);
+		var gate = Gate("+changed line");
 		await PostAsync("pending", await gate.CheckAsync("next", ct));
 
 		await Button("Examiner").ClickAsync();
 		await Expect(page.GetByText("Change the site")).ToBeVisibleAsync();
 		await Expect(page.GetByText("+changed line")).ToBeVisibleAsync();
+
+		// A compromised relay swaps the diff under the reader, for the same revision and with a consistent hash.
+		await PostAsync("pending", await Gate("+other line").CheckAsync("next", ct));
+		await Expect(page.GetByText("modifications ont changé")).ToBeVisibleAsync();
+		await Expect(page.GetByText("+changed line")).ToBeVisibleAsync();
+		await Expect(Button("Approuver")).ToBeDisabledAsync();
+		await PostAsync("pending", await gate.CheckAsync("next", ct));
+
 		await Button("Approuver").ClickAsync();
 		await Expect(page.GetByText("Approbation transmise")).ToBeVisibleAsync();
 
