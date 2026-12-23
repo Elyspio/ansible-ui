@@ -25,6 +25,12 @@ spec:
           env:
             - name: SSL_CERT_DIR
               value: /etc/ssl/certs:/etc/ssl/trusted-ca
+            {{- with (.Values.otel).endpoint }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ . | quote }}
+            - name: OTEL_SERVICE_NAME
+              value: ansible-ui
+            {{- end }}
           readinessProbe:
             httpGet: {path: /health, port: 4000}
             periodSeconds: 5
