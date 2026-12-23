@@ -1,0 +1,131 @@
+import { useState } from "react";
+import {
+	Alert,
+	Box,
+	Button,
+	Dialog,
+	DialogActions,
+	DialogContent,
+	DialogTitle,
+	Typography,
+} from "@mui/material";
+import KeyRoundedIcon from "@mui/icons-material/KeyRounded";
+import { useSnackbar } from "notistack";
+import { errorMessage, useApproveRevision } from "@/core/api/mutations";
+import { usePendingRevision } from "@/core/api/queries";
+import type { RevisionChanges } from "@/core/api/types";
+import { mono } from "@/config/theme";
+import { formatDateTime } from "@/core/format";
+import { DiffView } from "./DiffView";
+import { EnrollPasskeyDialog } from "./EnrollPasskeyDialog";
+
+export function ApprovalDialog({
+	open,
+	approving,
+	onClose,
+}: {
+	open: boolean;
+	approving: boolean;
+	onClose: () => void;
+}) {
+	const { data: pending, error } = usePendingRevision(open, approving);
+	const approve = useApproveRevision();
+	const { enqueueSnackbar } = useSnackbar();
+	const [enrolling, setEnrolling] = useState(false);
+
+	const submit = () => {
+		if (!pending) return;
+		approve.mutate(pending.revision, {
+			onError: (failure) =>
+				enqueueSnackbar(`Approbation impossible : ${errorMessage(failure)}`, {
+					variant: "error",
+				}),
+		});
+	};
+
+	return (
+		<Dialog open={open} onClose={onClose} fullWidth maxWidth="lg">
+			<DialogTitle>
+				Approuver une révision
+				{pending && (
+					<Typography sx={{ color: "text.secondary", ...mono, fontSize: 12.5 }}>
+						{pending.base.slice(0, 12)} → {pending.revision.slice(0, 12)}
+					</Typography>
+				)}
+			</DialogTitle>
+			<DialogContent sx={{ display: "grid", gap: 2, alignContent: "start" }}>
+				{error && <Alert severity="error">{errorMessage(error)}</Alert>}
+				{pending?.error && !approving && (
+					<Alert severity="error">
+						Le Rebond a refusé la dernière approbation : {pending.error}
+					</Alert>
+				)}
+				{pending && !pending.challenge && (
+					<Alert
+						severity="info"
+						action={
+							<Button color="inherit" size="small" onClick={() => setEnrolling(true)}>
+								Créer une passkey
+							</Button>
+						}
+					>
+						Aucune passkey n’est enregistrée sur le Rebond.
+					</Alert>
+				)}
+				{pending &&
+					(pending.changes ? (
+						<Changes changes={pending.changes} />
+					) : (
+						<Alert severity="warning">
+							La dernière révision approuvée est absente de l’historique. Comparez les
+							révisions dans la forge avant d’approuver.
+						</Alert>
+					))}
+			</DialogContent>
+			<DialogActions sx={{ px: 3, pb: 2.5 }}>
+				<Button color="inherit" onClick={onClose}>
+					Fermer
+				</Button>
+				<Button
+					variant="contained"
+					startIcon={<KeyRoundedIcon />}
+					disabled={!pending?.challenge}
+					loading={approve.isPending || approving}
+					onClick={submit}
+				>
+					Approuver
+				</Button>
+			</DialogActions>
+			<EnrollPasskeyDialog open={enrolling} onClose={() => setEnrolling(false)} />
+		</Dialog>
+	);
+}
+
+function Changes({ changes }: { changes: RevisionChanges }) {
+	return (
+		<>
+			{changes.truncated && (
+				<Alert severity="warning">
+					Liste ou diff tronqué. Lisez la suite dans la forge avant d’approuver.
+				</Alert>
+			)}
+			<Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+				{changes.commits.map((commit) => (
+					<Typography key={commit.hash} component="li" sx={{ fontSize: 13 }}>
+						<Box component="code">{commit.hash.slice(0, 8)}</Box> {commit.subject}
+						<Box component="span" sx={{ color: "text.secondary" }}>
+							{" "}
+							· {commit.author}, {formatDateTime(commit.date)}
+						</Box>
+					</Typography>
+				))}
+			</Box>
+			<Typography sx={{ color: "text.secondary", fontSize: 13 }}>
+				{changes.files.length} fichier(s) surveillé(s) modifié(s)
+				{changes.otherFiles > 0 &&
+					`, ${changes.otherFiles} autre(s) hors des chemins surveillés, absent(s) du diff`}
+			</Typography>
+			<DiffView diff={changes.diff} />
+		</>
+	);
+}

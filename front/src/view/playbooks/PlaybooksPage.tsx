@@ -424,6 +424,7 @@ export function PlaybooksPage() {
 									<Button
 										variant="contained"
 										startIcon={<PlayArrowRoundedIcon />}
+										disabled={!!repository.data?.pendingRevision}
 										onClick={() => setLaunching(selected)}
 										sx={{
 											flexShrink: 0,

@@ -11,6 +11,7 @@ export function useRepositoryRealtime(): void {
 		const hub = getRunsHub();
 		const onRepositoryStatusChanged = (status: RepositoryStatus) => {
 			queryClient.setQueryData(qk.repository, status);
+			void queryClient.invalidateQueries({ queryKey: qk.pendingRevision });
 		};
 		const onRepositoryChanged = (status: RepositoryStatus) => {
 			queryClient.setQueryData(qk.repository, status);

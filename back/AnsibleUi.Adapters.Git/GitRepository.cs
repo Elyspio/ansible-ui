@@ -1,13 +1,22 @@
+using System.Text.RegularExpressions;
 using AnsibleUi.Abstractions;
 using AnsibleUi.Abstractions.Interfaces;
+using AnsibleUi.Abstractions.Models;
 using Microsoft.Extensions.Options;
 
 namespace AnsibleUi.Adapters.Git;
 
-public sealed class GitRepository(
+public sealed partial class GitRepository(
 	IRemoteCommandExecutor commands,
 	IOptions<GitRepositoryOptions> options) : IGitRepository
 {
+	private const int MaxCommits = 50;
+	private const int MaxFiles = 500;
+	private const int MaxDiff = 200_000;
+
+	/// <summary>These root files can change how Git writes the watched paths.</summary>
+	private static readonly string[] GitFiles = [".gitattributes", ".gitmodules"];
+
 	private readonly GitRepositoryOptions _options = options.Value;
 
 	public async Task<string> GetRemoteRevisionAsync(CancellationToken ct = default)
@@ -39,6 +48,57 @@ public sealed class GitRepository(
 
 		RequireSuccess(await commands.ExecuteAsync(script, ct), "Failed to clone or reset the Ansible repository");
 	}
+
+	public async Task FetchAsync(CancellationToken ct = default)
+	{
+		var result = await commands.ExecuteAsync(
+			$"git -C {PosixShell.Quote(_options.Path)} fetch --no-tags {PosixShell.Quote(_options.Url)} {PosixShell.Quote($"refs/heads/{_options.Branch}")}", ct);
+		RequireSuccess(result, "Failed to fetch the Ansible repository");
+	}
+
+	public async Task<RevisionChanges?> CompareAsync(string known, string head, IReadOnlyCollection<string> watchedPaths, CancellationToken ct = default)
+	{
+		var git = $"git --literal-pathspecs -C {PosixShell.Quote(_options.Path)}";
+		var from = PosixShell.Quote(RepositoryFiles.RequireRevision(known));
+		var to = PosixShell.Quote(RepositoryFiles.RequireRevision(head));
+		if (!(await commands.ExecuteAsync($"{git} cat-file -e {from}", ct)).Succeeded) return null;
+
+		var tree = $"{git} diff-tree -r --no-renames --ignore-submodules=none";
+		var names = await commands.ExecuteAsync($"{tree} -z --name-status {from} {to}", ct);
+		RequireSuccess(names, "Could not compare the revisions");
+		var fields = RemoteFiles.SplitNul(names.StandardOutput).ToArray();
+		var all = fields.Chunk(2).Select(pair => new RevisionFile(pair[0], pair[1])).ToList();
+		var watched = all.Where(file => IsWatched(file.Path, watchedPaths)).ToList();
+
+		var log = await commands.ExecuteAsync(
+			$"{git} log --no-show-signature --max-count={MaxCommits + 1} --format=%H%x1f%an%x1f%aI%x1f%s {from}..{to}", ct);
+		RequireSuccess(log, "Could not list the commits");
+		var commits = log.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+			.Select(line => line.Split('\x1f', 4))
+			.Select(part => new RevisionCommit(part[0], Shorten(part[1]), part[2], Shorten(part[3]))).ToList();
+
+		var diff = "";
+		if (watched.Count > 0)
+		{
+			var paths = watchedPaths.Count == 0 ? "" : " -- " + string.Join(' ', watchedPaths.Concat(GitFiles).Select(PosixShell.Quote));
+			var patch = await commands.ExecuteAsync($"{tree} -p --no-ext-diff --no-textconv --no-color {from} {to}{paths}", ct);
+			RequireSuccess(patch, "Could not read the changes");
+			diff = VaultLine().Replace(patch.StandardOutput, "$1(Vault ciphertext)");
+		}
+		return new(commits.Take(MaxCommits).ToList(), watched.Take(MaxFiles).ToList(), all.Count - watched.Count,
+			diff.Length > MaxDiff ? diff[..MaxDiff] : diff,
+			commits.Count > MaxCommits || watched.Count > MaxFiles || diff.Length > MaxDiff);
+	}
+
+	private static bool IsWatched(string path, IReadOnlyCollection<string> watchedPaths) =>
+		watchedPaths.Count == 0 || GitFiles.Contains(path) ||
+		watchedPaths.Any(watched => path == watched || path.StartsWith(watched + "/", StringComparison.Ordinal));
+
+	private static string Shorten(string text) => text.Length > 200 ? text[..200] : text;
+
+	/// <summary>Vault ciphertext stays on the Rebond. Only full lines of it are masked, so nothing else can hide in the diff.</summary>
+	[GeneratedRegex(@"^([-+ ]\s*)[0-9a-f]{80}$", RegexOptions.Multiline)]
+	private static partial Regex VaultLine();
 
 	public async Task<string> GetLocalRevisionAsync(CancellationToken ct = default)
 	{

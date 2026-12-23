@@ -1,14 +1,27 @@
-import { Alert, Box, Button, Chip, CircularProgress, Tooltip, Typography } from "@mui/material";
+import { useState } from "react";
+import {
+	Alert,
+	Box,
+	Button,
+	Chip,
+	CircularProgress,
+	IconButton,
+	Tooltip,
+	Typography,
+} from "@mui/material";
+import KeyRoundedIcon from "@mui/icons-material/KeyRounded";
 import SyncRoundedIcon from "@mui/icons-material/SyncRounded";
 import { useSynchronizeRepository } from "@/core/api/mutations";
 import { useRepositoryStatus } from "@/core/api/queries";
 import { mono } from "@/config/theme";
+import { EnrollPasskeyDialog } from "@/view/approval/EnrollPasskeyDialog";
 
 function formatDate(value: string | null): string {
 	return value ? new Date(value).toLocaleString() : "Jamais";
 }
 
 export function RepositoryStatusPanel() {
+	const [enrolling, setEnrolling] = useState(false);
 	const { data, dataUpdatedAt, isError } = useRepositoryStatus();
 	const pulse = data?.lastHeartbeatAt;
 	const stale = !pulse || dataUpdatedAt - Date.parse(pulse) > 45000;
@@ -48,7 +61,7 @@ export function RepositoryStatusPanel() {
 					</Typography>
 				</Box>
 			</Tooltip>
-			{data.isDegraded && (
+			{data.isDegraded && !data.pendingRevision && (
 				<Alert severity="warning" sx={{ mb: 1.25, py: 0 }}>
 					<Tooltip title={data.error ?? "Synchronisation du Dépôt Ansible impossible"}>
 						<Typography noWrap sx={{ maxWidth: 160, fontSize: 11.5 }}>
@@ -84,6 +97,12 @@ export function RepositoryStatusPanel() {
 				>
 					Synchroniser
 				</Button>
+				<Tooltip title="Créer une passkey d’approbation">
+					<IconButton size="small" onClick={() => setEnrolling(true)}>
+						<KeyRoundedIcon sx={{ fontSize: 16 }} />
+					</IconButton>
+				</Tooltip>
+				<EnrollPasskeyDialog open={enrolling} onClose={() => setEnrolling(false)} />
 			</Box>
 			<Typography
 				sx={{

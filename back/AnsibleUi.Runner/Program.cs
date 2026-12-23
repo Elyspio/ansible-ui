@@ -41,21 +41,29 @@ var commands = new LocalCommands();
 var git = new GitRepository(commands, Options.Create(gitConfig));
 var files = new RepositoryFiles(commands, Options.Create(gitConfig),
 	Options.Create(new PublishedFilesOptions { AnsibleDirectory = relative == "." ? "" : relative }));
+var approval = (config.GetSection(ApprovalOptions.SectionName).Get<ApprovalOptions>() ?? new()).Validate();
+var gate = new RevisionGate(journal, approval, approved, audience, async (known, head, token) =>
+{
+	if (Directory.Exists(Path.Combine(root, ".git"))) await git.FetchAsync(token);
+	else await git.SynchronizeAsync(token);
+	return await git.CompareAsync(known, head, approval.WatchedPaths, token);
+}, TimeProvider.System);
 var ansible = new AnsibleRebond(commands, Options.Create(new AnsibleOptions { WorkingDirectory = directory }));
 using var shutdown = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; shutdown.Cancel(); };
 using var signal = System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGTERM,
 	ctx => { ctx.Cancel = true; shutdown.Cancel(); });
 var ct = shutdown.Token;
+var publications = new PublicationSchedule(TimeProvider.System);
 
 async Task<string> SynchronizeAsync()
 {
 	var head = await git.GetRemoteRevisionAsync(ct);
-	if (approved != head)
+	if (await gate.CheckAsync(head, ct) is { } pending)
 	{
-		using var rejected = await http.PostAsync("unapproved", null, ct);
+		using var rejected = await http.PostAsJsonAsync("pending", pending, ct);
 		rejected.EnsureSuccessStatusCode();
-		throw new InvalidDataException("Unapproved upstream revision");
+		throw new UnapprovedRevisionException();
 	}
 	if (!Directory.Exists(Path.Combine(root, ".git")) || await git.GetLocalRevisionAsync(ct) != head)
 		await git.SynchronizeAsync(ct);
@@ -64,6 +72,16 @@ async Task<string> SynchronizeAsync()
 	var status = await commands.ExecuteAsync($"git -C {AnsibleUi.Abstractions.PosixShell.Quote(root)} status --porcelain --ignored", ct);
 	if (!status.Succeeded || status.StandardOutput.Length > 0) throw new InvalidDataException("Checkout contains unexpected files");
 	return head;
+}
+
+async Task ApproveAsync()
+{
+	using var response = await http.PostAsync("proof", null, ct);
+	response.EnsureSuccessStatusCode();
+	if (response.StatusCode == HttpStatusCode.NoContent) return;
+	gate.TryApprove((await response.Content.ReadFromJsonAsync<RevisionProof>(ct))!);
+	// Publish the approved revision, or the reason of the refusal, without waiting for the next check.
+	publications.RequestRefresh();
 }
 
 async Task<Publication> CollectAsync(string revision)
@@ -192,7 +210,6 @@ async Task HeartbeatAsync()
 }
 
 var heartbeat = HeartbeatAsync();
-var publications = new PublicationSchedule(TimeProvider.System);
 while (!ct.IsCancellationRequested)
 {
 	try
@@ -202,7 +219,8 @@ while (!ct.IsCancellationRequested)
 		using var response = await http.PostAsync("acquire", null, ct);
 		if (response.StatusCode == HttpStatusCode.NoContent)
 		{
-			if (response.Headers.Contains("X-Refresh") && !publications.RequestRefresh())
+			if (response.Headers.Contains("X-Approval")) await ApproveAsync();
+			else if (response.Headers.Contains("X-Refresh") && !publications.RequestRefresh())
 				await Task.Delay(5000, ct);
 			continue;
 		}

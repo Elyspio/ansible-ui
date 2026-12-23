@@ -46,6 +46,23 @@ cfg = dict(
     Issuer="issuer",
     Subject="operator",
 )
+passkey = ec.generate_private_key(ec.SECP256R1())
+cfg["Approval"] = dict(
+    RelyingPartyId="localhost",
+    Origin="http://localhost:8137",
+    Credentials=[
+        dict(
+            Id="cGFzc2tleQ",
+            PublicKey=base64.b64encode(
+                passkey.public_key().public_bytes(
+                    serialization.Encoding.DER,
+                    serialization.PublicFormat.SubjectPublicKeyInfo,
+                )
+            ).decode(),
+        )
+    ],
+    WatchedPaths=["playbooks", "hosts", "ansible.cfg"],
+)
 
 import hashlib
 import urllib.error
@@ -212,3 +229,94 @@ worker.wait(timeout=20)
 worker = subprocess.Popen(["dotnet", "/lab/runner/AnsibleUi.Runner.dll", "config.json"])
 wait_status(stopped["id"], "Interrupted")
 print("Cancellation and runner restart passed", flush=True)
+
+
+def commit(path, content):
+    with open("src/" + path, "a") as f:
+        f.write(content)
+    subprocess.run(
+        f"cd src && git add . && git -c user.email=test@example.org -c user.name=test commit -qm 'Change {path}'",
+        shell=True,
+        check=True,
+    )
+    request("repository/synchronize", {})
+    return (
+        subprocess.check_output(["git", "-C", "src", "rev-parse", "HEAD"])
+        .decode()
+        .strip()
+    )
+
+
+def wait_repository(matches):
+    for i in range(120):
+        time.sleep(0.25)
+        current = request("repository/status")
+        if matches(current):
+            return current
+        # A publication already in progress swallows an earlier refresh request.
+        if i % 20 == 19 and not current["isApproving"]:
+            request("repository/synchronize", {})
+    raise AssertionError(current)
+
+
+def prove(pending, origin="http://localhost:8137"):
+    client = json.dumps(
+        dict(type="webauthn.get", challenge=pending["challenge"], origin=origin)
+    ).encode()
+    data = hashlib.sha256(b"localhost").digest() + b"\x1d" + bytes(4)
+    signature = passkey.sign(
+        data + hashlib.sha256(client).digest(), ec.ECDSA(hashes.SHA256())
+    )
+    return dict(
+        challenge=pending["challenge"],
+        credentialId="cGFzc2tleQ",
+        clientData=enc(client),
+        authenticatorData=enc(data),
+        signature=enc(signature),
+    )
+
+
+def refused(path, body, status):
+    try:
+        request(path, body)
+    except urllib.error.HTTPError as e:
+        assert e.code == status, (e.code, e.read()[:200])
+        return
+    raise AssertionError("unexpected success: " + path)
+
+
+# A change outside the watched paths needs nobody.
+unwatched = commit("notes.md", "text\n")
+wait_repository(lambda s: s["revision"] == unwatched and not s["pendingRevision"])
+
+# A watched change blocks new Runs until a valid passkey proof reaches the worker.
+watched = commit("playbooks/lab.yml", "    - ansible.builtin.debug: msg=approved\n")
+state = wait_repository(lambda s: s["pendingRevision"] == watched)
+assert state["revision"] == unwatched
+checkout = ["git", "-C", "checkout", "rev-parse", "HEAD"]
+assert subprocess.check_output(checkout).decode().strip() == unwatched
+refused("runs", {"playbook": "playbooks/lab.yml"}, 409)
+pending = request("repository/pending")
+assert [c["subject"] for c in pending["changes"]["commits"]] == [
+    "Change playbooks/lab.yml"
+]
+assert "+    - ansible.builtin.debug: msg=approved" in pending["changes"]["diff"]
+request("repository/approve", prove(pending, origin="http://evil.test"))
+for _ in range(120):
+    time.sleep(0.25)
+    renewed = request("repository/pending")
+    if renewed["error"]:
+        break
+assert renewed["error"] == "Wrong origin", renewed["error"]
+refused("repository/approve", prove(pending), 409)
+request("repository/approve", prove(renewed))
+wait_repository(lambda s: s["revision"] == watched and not s["pendingRevision"])
+approved = request("runs", {"playbook": "playbooks/lab.yml"})
+wait_status(approved["id"], "Succeeded")
+assert "approved" in str(request("runs/" + approved["id"])["output"])
+worker.terminate()
+worker.wait(timeout=20)
+worker = subprocess.Popen(["dotnet", "/lab/runner/AnsibleUi.Runner.dll", "config.json"])
+time.sleep(3)
+assert not request("repository/status")["pendingRevision"]
+print("Passkey approval passed", flush=True)

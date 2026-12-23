@@ -1,4 +1,8 @@
 using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using AnsibleUi.Abstractions.Models;
+using AnsibleUi.Runner;
 using Aspire.Hosting.Testing;
 using Microsoft.Playwright;
 using static Microsoft.Playwright.Assertions;
@@ -41,5 +45,62 @@ public sealed class KeycloakE2ETests
 		await page.GetByRole(AriaRole.Link, new PageGetByRoleOptions { Name = "History" }).ClickAsync();
 		await Expect(page.GetByRole(AriaRole.Heading, new PageGetByRoleOptions { Name = "History" })).ToBeVisibleAsync();
 		await Expect(page.GetByText("No runs yet", new PageGetByTextOptions { Exact = true })).ToBeVisibleAsync();
+
+		await ApproveRevisionWithPasskeyAsync(page, api, ct);
+	}
+
+	/// <summary>Real browser ceremonies against the real gate; only the worker process and Git are absent.</summary>
+	private static async Task ApproveRevisionWithPasskeyAsync(IPage page, HttpClient api, CancellationToken ct)
+	{
+		var devtools = await page.Context.NewCDPSessionAsync(page);
+		await devtools.SendAsync("WebAuthn.enable");
+		await devtools.SendAsync("WebAuthn.addVirtualAuthenticator", new Dictionary<string, object>
+		{
+			["options"] = new Dictionary<string, object>
+			{
+				["protocol"] = "ctap2", ["transport"] = "internal", ["hasResidentKey"] = true,
+				["hasUserVerification"] = true, ["isUserVerified"] = true
+			}
+		});
+		ILocator Button(string name) => page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = name, Exact = true });
+
+		// The API creates its status with the first request of the worker.
+		var token = await File.ReadAllTextAsync(Path.Combine(
+			Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ansible-ui", "dev", "token"), ct);
+		api.DefaultRequestHeaders.Add("X-Runner-Token", token.Trim());
+		await PostAsync("publish", new Publication(new("known", [], new([], [])), []));
+		await page.ReloadAsync();
+
+		await Button("Créer une passkey d’approbation").ClickAsync();
+		await Button("Créer la passkey").ClickAsync();
+		var passkey = JsonSerializer.Deserialize<PasskeyOptions>(await page.Locator("[role=dialog] pre").InnerTextAsync())!;
+		await Button("Fermer").ClickAsync();
+
+		var options = new ApprovalOptions
+		{
+			RelyingPartyId = "localhost", Origin = new Uri(page.Url).GetLeftPart(UriPartial.Authority), Credentials = [passkey]
+		}.Validate();
+		using var journal = new Journal(":memory:");
+		var gate = new RevisionGate(journal, options, "known", "test", (_, _, _) => Task.FromResult<RevisionChanges?>(
+			new([new("next", "Ada", "2026-01-01T00:00:00Z", "Change the site")], [new("M", "site.yml")], 0, "diff --git a/site.yml b/site.yml\n@@ -1 +1 @@\n-old line\n+changed line", false)), TimeProvider.System);
+		await PostAsync("pending", await gate.CheckAsync("next", ct));
+
+		await Button("Examiner").ClickAsync();
+		await Expect(page.GetByText("Change the site")).ToBeVisibleAsync();
+		await Expect(page.GetByText("+changed line")).ToBeVisibleAsync();
+		await Button("Approuver").ClickAsync();
+		await Expect(page.GetByText("Approbation transmise")).ToBeVisibleAsync();
+
+		using var taken = await api.PostAsync("/api/runner/proof", null, ct);
+		gate.TryApprove((await taken.Content.ReadFromJsonAsync<RevisionProof>(ct))!).ShouldBeTrue();
+		(await gate.CheckAsync("next", ct)).ShouldBeNull();
+		await PostAsync("publish", new Publication(new("next", [], new([], [])), []));
+		await Expect(page.GetByText("Approbation transmise")).ToBeHiddenAsync();
+
+		async Task PostAsync<T>(string path, T body)
+		{
+			using var response = await api.PostAsJsonAsync("/api/runner/" + path, body, ct);
+			response.EnsureSuccessStatusCode();
+		}
 	}
 }

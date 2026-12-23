@@ -36,6 +36,12 @@ public sealed class PublicationSchedule(TimeProvider clock)
 			_failures = 0;
 			_next = clock.GetUtcNow().AddMinutes(2);
 		}
+		catch (UnapprovedRevisionException) when (!ct.IsCancellationRequested)
+		{
+			// Keep the normal pace: upstream may move again while the operator reviews.
+			_failures = 0;
+			_next = clock.GetUtcNow().AddMinutes(2);
+		}
 		catch (Exception ex) when (!ct.IsCancellationRequested)
 		{
 			// Keep polling for signed jobs. Execution independently checks Git and local policy.

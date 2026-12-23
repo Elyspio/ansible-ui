@@ -23,6 +23,7 @@ public sealed class JobSigner(RunnerCredentials credentials, RunnerStore store, 
 		if (string.IsNullOrEmpty(subject) || subject != credentials.Options.Subject)
 			throw HttpException.Forbidden("Operator not authorized");
 		var state = await store.ReadAsync(ct);
+		if (state.Unapproved) throw HttpException.Conflict("Git revision pending approval");
 		var snapshot = state.Publication.Snapshot;
 		if (await store.IsStaleAsync(state.Updated, ct) || !snapshot.Playbooks.Any(p => p.Path == run.Playbook))
 			throw HttpException.Conflict("Refresh the published playbooks on the Rebond");

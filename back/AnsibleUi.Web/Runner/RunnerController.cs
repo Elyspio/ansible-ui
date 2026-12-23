@@ -21,7 +21,14 @@ public sealed class RunnerController(IRunnerQueue store, RunnerDelivery delivery
 	}
 
 	[HttpPost("unapproved")]
-	public Task Unapproved(CancellationToken ct) => store.RejectRevisionAsync(ct);
+	public Task Unapproved(CancellationToken ct) => store.RejectRevisionAsync(null, ct);
+
+	[HttpPost("pending")]
+	public Task Pending(PendingRevision pending, CancellationToken ct) => store.RejectRevisionAsync(pending, ct);
+
+	[HttpPost("proof")]
+	public async Task<IActionResult> Proof(CancellationToken ct) =>
+		await store.TakeProofAsync(ct) is { } proof ? Ok(proof) : NoContent();
 
 	[HttpPost("heartbeat")]
 	public Task Heartbeat(CancellationToken ct) => store.HeartbeatAsync(ct);
@@ -38,6 +45,11 @@ public sealed class RunnerController(IRunnerQueue store, RunnerDelivery delivery
 	{
 		for (int i = 0; i < 20; i++)
 		{
+			if (await store.HasProofAsync(ct))
+			{
+				Response.Headers["X-Approval"] = "true";
+				break;
+			}
 			var (assignment, refresh) = await store.AcquireAsync(ct);
 			if (assignment is not null) return Ok(assignment);
 			if (refresh)

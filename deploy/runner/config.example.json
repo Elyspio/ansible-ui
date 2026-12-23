@@ -13,6 +13,14 @@
   },
   "WorkingDirectory": "/var/lib/ansible-ui-runner/checkout/ansible",
   "ApprovedRevision": "replace-with-reviewed-full-commit",
+  "Approval": {
+    "RelyingPartyId": "ansible.example.org",
+    "Origin": "https://ansible.example.org",
+    "Credentials": [
+      { "Id": "replace-with-credential-id", "PublicKey": "replace-with-public-key" }
+    ],
+    "WatchedPaths": ["ansible"]
+  },
   "AllowedPlaybooks": ["playbooks/ping.yml"],
   "AllowedLimits": ["lab"],
   "AllowDiff": false

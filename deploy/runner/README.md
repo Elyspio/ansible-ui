@@ -23,7 +23,7 @@ Set these API environment variables on every replica.
 - Runner__TokenSha256 and Runner__SigningKeyPath pointing respectively to the hex digest and mounted private PEM path.
 - ConnectionStrings__MongoDB and, for multiple replicas, ConnectionStrings__Redis.
 
-Match Issuer, Subject and Audience in the local config. Pin the full reviewed Git commit, update the pin and restart the service after review of each new revision. Publish only a dedicated clean checkout. The adapter resets tracked files to the configured branch. Keep secrets outside Git and the checkout. Supply SSH identities and known_hosts under the service home, read-only Git permissions and a Vault password file outside the checkout. Check dependencies and delegated tasks on each revision. An empty string in AllowedLimits explicitly permits the whole inventory. Limit is a literal list of approved Ansible patterns. Diff defaults to disabled.
+Match Issuer, Subject and Audience in the local config. Pin the full reviewed Git commit in ApprovedRevision. Later revisions follow [Approve new revisions](#approve-new-revisions). Publish only a dedicated clean checkout. The adapter resets tracked files to the configured branch. Keep secrets outside Git and the checkout. Supply SSH identities and known_hosts under the service home, read-only Git permissions and a Vault password file outside the checkout. Check dependencies and delegated tasks on each revision. An empty string in AllowedLimits explicitly permits the whole inventory. Limit is a literal list of approved Ansible patterns. Diff defaults to disabled.
 
 ## Cutover and recovery
 
@@ -40,6 +40,28 @@ All human endpoints and SignalR require the configured operator, including inven
 Deploy the candidate API with the Helm chart in `deploy/runner/api` alongside the legacy API. Use a distinct release name, the same host as the SPA, and a dedicated Secret containing `appsettings.docker.json`, `conf.js` and `sign.pem`. Set Runner__SigningKeyPath in the JSON as Runner.SigningKeyPath with value `/run/runner/sign.pem`. Do not copy SSH or Forge credentials. Set image, pullSecret, secret and caConfigMap. Keep one replica unless a Redis backplane is configured.
 
 With active=false the candidate receives the runner endpoint and preview-cookie API, SignalR and configuration requests. The worker reports its heartbeat every 15 seconds independently of Git publication. A gap exceeding 45 seconds is flagged in the sidebar. This indicates API contact, not successful playbook execution. Check the preview and both queues before promotion. Freeze submissions, drain the previous API, set active=true, promote the matching frontend via Argo and stop the retired API. For rollback first drain the new queue and stop the worker. Restore the legacy API, switch the route back and restore the previous SPA image. Keep the two queues separate.
+
+## Approve new revisions
+
+The worker only uses a revision approved on the Rebond. ApprovedRevision is the starting point. The optional Approval section of the local config lets the operator approve later revisions from the UI with a passkey. Without that section, update ApprovedRevision and restart the service after each review.
+
+While a revision awaits approval, the UI shows its commits and diff, keeps the previous publication readable and refuses new Runs. The worker, not the API, verifies the passkey: signature, exact origin, relying party, user verification and a challenge bound to the exact commit. A challenge is valid for 10 minutes and once. Restarting the worker cancels it. If upstream moves before the approval, the new revision needs its own.
+
+Enrol a passkey:
+
+1. Set RelyingPartyId to the hostname of the UI and Origin to its exact HTTPS origin, without a trailing slash.
+2. In the UI, select the key icon next to Synchroniser and create the passkey. The browser must trust the certificate of the UI.
+3. Add the displayed entry to Approval.Credentials on the Rebond and restart the service. Do this only when you trust the API and the frontend: they could display another key.
+
+To revoke a passkey, delete its entry and restart. ECDSA P-256 and RSA keys are accepted. The signature counter is ignored because synced passkeys keep it at zero.
+
+WatchedPaths lists files or directories relative to the repository root. The worker approves a revision by itself when none of them changed since the last approved revision. A change to `.gitattributes` or `.gitmodules` at the root always needs approval. List every path the allowed playbooks read, including targets of symlinks and relative paths outside the Ansible directory. Leave the list empty to approve every revision by hand.
+
+The diff covers the watched paths and is stored in MongoDB until the next publication. It can show files outside the Ansible directory, so check them for secrets. Vault ciphertext is masked and long diffs are truncated with a warning.
+
+Approvals are kept in the approvals table of the journal, with their source. Changing ApprovedRevision overrides them, for example to return to an earlier commit. A compromised frontend could show a false diff before you sign. If you suspect it, review in the forge and set ApprovedRevision by hand.
+
+Upgrade the API before the worker, which needs the new endpoints.
 
 ## Polling and recovery behavior
 

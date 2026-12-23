@@ -74,6 +74,7 @@ pnpm test:e2e
 
 - The Rebond initiates HTTPS requests. Keep managed-host credentials and Vault access off API replicas. Never accept arbitrary scripts, environment variables, extra arguments or checkout paths from a job.
 - The API signs exact manifest bytes after operator and publication checks. The worker verifies signature, identity, audience, issuer, expiration, pinned Git revision, allowed playbooks and limits before execution. Use ArgumentList for ansible-playbook. Only local Git and inventory adapters construct POSIX scripts. Quote every interpolated argument.
+- RevisionGate decides on the Rebond which upstream revision may be used. The API only relays the pending request and the WebAuthn proof: never let it approve a revision, supply a passkey or choose watched paths. Changing ApprovedRevision overrides stored approvals.
 - RunLauncher submits and requests cancellation. A unique partial MongoDB index permits one active reservation. Only a successful atomic Start for the same Run and Attempt grants execution. Never infer permission from Running or from a heartbeat.
 - Persist the Run ID in SQLite before starting. Never replay a consumed ID. Sequence numbers count fragments. Retry batches from the server cursor, parse recap on completion and keep consumed IDs after acknowledgement. Abort reconciles an abandoned attempt even when sequence numbers diverge.
 - Losing the API leaves Ansible executing locally. Stopping the worker interrupts the Run. Never clear a reservation on a timer alone. Follow the recovery procedure in deploy/runner/README.md.
@@ -99,7 +100,7 @@ pnpm test:e2e
 Environment-specific values must stay out of source. Relevant sections:
 
 - API `Auth` requires Authority and Audience. `Runner` requires Subject, Audience, TokenSha256 and SigningKeyPath. LifetimeMinutes defaults to 30 and accepts 1 through 60.
-- Local worker settings live outside the checkout. See deploy/runner for the approved revision, trust files, policy and journal.
+- Local worker settings live outside the checkout. See deploy/runner for the approved revision, approval passkeys and watched paths, trust files, policy and journal.
 - `Cors:AllowedOrigins`
 - `ConnectionStrings:MongoDB`
 - `ConnectionStrings:Redis`: optional SignalR backplane, required with more than one replica; Sentinel through `serviceName=<master>`

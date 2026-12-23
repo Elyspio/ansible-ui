@@ -75,6 +75,43 @@ export interface RepositoryStatus {
 	isRunningPlaybook: boolean;
 	isDegraded: boolean;
 	error: string | null;
+	/** Upstream revision waiting for the operator; Runs are refused meanwhile. */
+	pendingRevision: string | null;
+	/** A passkey proof was submitted and the Rebond has not answered yet. */
+	isApproving: boolean;
+}
+
+export interface RevisionChanges {
+	commits: { hash: string; author: string; date: string; subject: string }[];
+	/** Changed files inside the watched paths. */
+	files: { status: string; path: string }[];
+	/** Number of changed files outside the watched paths, absent from the diff. */
+	otherFiles: number;
+	diff: string;
+	truncated: boolean;
+}
+
+export interface PendingRevision {
+	revision: string;
+	base: string;
+	/** Null when the last approved revision left the Git history. */
+	changes: RevisionChanges | null;
+	/** Null when no passkey is enrolled on the Rebond. */
+	challenge: string | null;
+	expires: string;
+	relyingPartyId: string | null;
+	credentialIds: string[];
+	/** Why the Rebond refused the previous proof. */
+	error: string | null;
+}
+
+/** WebAuthn assertion, base64url encoded. */
+export interface RevisionProof {
+	challenge: string;
+	credentialId: string;
+	clientData: string;
+	authenticatorData: string;
+	signature: string;
 }
 
 export interface DraftRunSource {
