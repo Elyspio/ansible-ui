@@ -43,9 +43,9 @@ With active=false the candidate receives the runner endpoint and preview-cookie 
 
 ## Approve new revisions
 
-The worker only uses a revision approved on the Rebond. ApprovedRevision is the starting point. The optional Approval section of the local config lets the operator approve later revisions from the UI with a passkey. Without that section, update ApprovedRevision and restart the service after each review.
+The worker only uses a revision approved on the Rebond. ApprovedRevision is the starting point. The optional Approval section of the local config lets the operator approve later revisions from the UI with a passkey. Without that section the pin alone decides, no change is sent to the API and stored approvals are ignored: update ApprovedRevision and restart the service after each review.
 
-While a revision awaits approval, the UI shows its commits and diff, keeps the previous publication readable and refuses new Runs. The worker, not the API, verifies the passkey: signature, exact origin, relying party, user verification and a challenge bound to the exact commit. A challenge is valid for 10 minutes and once. Restarting the worker cancels it. If upstream moves before the approval, the new revision needs its own.
+While a revision awaits approval, the UI shows its commits and diff, keeps the previous publication readable and refuses new Runs. The worker, not the API, verifies the passkey: signature, exact origin, relying party, user verification and a challenge bound to the exact commit and diff. The frontend also checks that binding before showing the changes. A challenge is valid for 10 minutes and once. Restarting the worker cancels it. If upstream moves before the approval, the new revision needs its own.
 
 Enrol a passkey:
 
@@ -53,13 +53,13 @@ Enrol a passkey:
 2. In the UI, select the key icon next to Synchroniser and create the passkey. The browser must trust the certificate of the UI.
 3. Add the displayed entry to Approval.Credentials on the Rebond and restart the service. Do this only when you trust the API and the frontend: they could display another key.
 
-To revoke a passkey, delete its entry and restart. ECDSA P-256 and RSA keys are accepted. The signature counter is ignored because synced passkeys keep it at zero.
+To revoke a passkey, delete its entry and restart. Revisions it already approved stay approved. ECDSA P-256 and RSA keys are accepted. The signature counter is ignored because synced passkeys keep it at zero.
 
-WatchedPaths lists files or directories relative to the repository root. The worker approves a revision by itself when none of them changed since the last approved revision. A change to `.gitattributes` or `.gitmodules` at the root always needs approval. List every path the allowed playbooks read, including targets of symlinks and relative paths outside the Ansible directory. Leave the list empty to approve every revision by hand.
+WatchedPaths lists files or directories relative to the repository root. The worker approves a revision by itself when none of them changed since the last approved revision. A change to the root `.gitmodules`, or to a `.gitattributes` in a parent directory of a watched path, also needs approval. List every path the allowed playbooks read, including targets of symlinks and relative paths outside the Ansible directory. Leave the list empty to approve every revision by hand.
 
-The diff covers the watched paths and is stored in MongoDB until the next publication. It can show files outside the Ansible directory, so check them for secrets. Vault ciphertext is masked and long diffs are truncated with a warning.
+The diff covers the watched paths and is stored in MongoDB until the next publication. It can show files outside the Ansible directory, so check them for secrets. Full lines of Vault ciphertext are masked and long diffs are truncated with a warning.
 
-Approvals are kept in the approvals table of the journal, with their source. Changing ApprovedRevision overrides them, for example to return to an earlier commit. A compromised frontend could show a false diff before you sign. If you suspect it, review in the forge and set ApprovedRevision by hand.
+Approvals are kept in the approvals table of the journal, with their source. Changing ApprovedRevision overrides them. Restarting with the value already configured does not: to cancel later approvals in that case, remove the Approval section. A compromised frontend could show a false diff before you sign. If you suspect it, review in the forge and set ApprovedRevision by hand.
 
 Upgrade the API before the worker, which needs the new endpoints.
 

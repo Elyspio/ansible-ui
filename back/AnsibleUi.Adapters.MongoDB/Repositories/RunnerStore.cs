@@ -47,11 +47,11 @@ public sealed class RunnerStore(IMongoDatabase database, IRealtimeNotifier notif
 	{
 		if (pending is not null)
 		{
-			// The worker repeats its request. Keep a proof submitted for it in the meantime.
-			var repeated = await _state.UpdateOneAsync(s => s.Id == "current" && s.Unapproved &&
-				s.Pending!.Revision == pending.Revision && s.Pending.Challenge == pending.Challenge,
-				Builders<State>.Update.Set(s => s.Refresh, false), cancellationToken: ct);
-			if (repeated.MatchedCount > 0) return;
+			// The worker repeats or renews its request. Keep a proof it has not taken yet.
+			var kept = await _state.UpdateOneAsync(s => s.Id == "current" && s.Unapproved && s.Proof != null &&
+				s.Pending!.Revision == pending.Revision,
+				Builders<State>.Update.Set(s => s.Pending, pending).Set(s => s.Refresh, false), cancellationToken: ct);
+			if (kept.MatchedCount > 0) return;
 		}
 		await _state.UpdateOneAsync(s => s.Id == "current", Builders<State>.Update.Set(s => s.Unapproved, true)
 			.Set(s => s.Pending, pending).Set(s => s.Proof, null).Set(s => s.Approving, false).Set(s => s.Refresh, false)

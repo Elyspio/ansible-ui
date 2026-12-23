@@ -297,10 +297,11 @@ checkout = ["git", "-C", "checkout", "rev-parse", "HEAD"]
 assert subprocess.check_output(checkout).decode().strip() == unwatched
 refused("runs", {"playbook": "playbooks/lab.yml"}, 409)
 pending = request("repository/pending")
-assert [c["subject"] for c in pending["changes"]["commits"]] == [
+changes = json.loads(pending["content"])["changes"]
+assert [c["subject"] for c in changes["commits"]] == [
     "Change playbooks/lab.yml"
 ]
-assert "+    - ansible.builtin.debug: msg=approved" in pending["changes"]["diff"]
+assert "+    - ansible.builtin.debug: msg=approved" in changes["diff"]
 request("repository/approve", prove(pending, origin="http://evil.test"))
 for _ in range(120):
     time.sleep(0.25)
@@ -316,7 +317,11 @@ wait_status(approved["id"], "Succeeded")
 assert "approved" in str(request("runs/" + approved["id"])["output"])
 worker.terminate()
 worker.wait(timeout=20)
+published = request("repository/status")["lastSynchronizedAt"]
 worker = subprocess.Popen(["dotnet", "/lab/runner/AnsibleUi.Runner.dll", "config.json"])
-time.sleep(3)
-assert not request("repository/status")["pendingRevision"]
+wait_repository(
+    lambda s: s["lastSynchronizedAt"] > published
+    and s["revision"] == watched
+    and not s["pendingRevision"]
+)
 print("Passkey approval passed", flush=True)

@@ -52,23 +52,23 @@ public sealed class GitRepositoryTests
 		var cipher = new string('a', 80);
 		commands.Outputs["cat-file"] = "";
 		commands.Outputs["--name-status"] =
-			"M\0ansible/site.yml\0A\0ansible-old/x\0M\0docs/a.md\0M\0.gitattributes\0M\0sub/.gitattributes\0";
+			"M\0ansible/site.yml\0A\0ansible-old/x\0M\0docs/a.md\0M\0.gitattributes\0M\0sub/.gitattributes\0M\0infra/.gitattributes\0";
 		commands.Outputs[" log "] = $"{Head}\u001fAda\u001f2026-01-01T00:00:00Z\u001fUpdate site\n";
-		commands.Outputs[" -p "] = $"diff --git a/ansible/site.yml\n $ANSIBLE_VAULT;1.1;AES256\n+{cipher}\n+- shell: id\n";
+		commands.Outputs[" -p "] = $"diff --git a/ansible/site.yml\n $ANSIBLE_VAULT;1.1;AES256\n+{cipher}\r\n+- shell: id\n";
 
-		var changes = (await Create(commands).CompareAsync(Known, Head, ["ansible", "it's"], TestContext.Current.CancellationToken))!;
+		var changes = (await Create(commands).CompareAsync(Known, Head, ["ansible", "infra/it's"], TestContext.Current.CancellationToken))!;
 
-		changes.Files.ShouldBe([new("M", "ansible/site.yml"), new("M", ".gitattributes")]);
+		changes.Files.ShouldBe([new("M", "ansible/site.yml"), new("M", ".gitattributes"), new("M", "infra/.gitattributes")]);
 		changes.OtherFiles.ShouldBe(3);
 		changes.Commits.ShouldBe([new(Head, "Ada", "2026-01-01T00:00:00Z", "Update site")]);
 		changes.Truncated.ShouldBeFalse();
-		changes.Diff.ShouldBe("diff --git a/ansible/site.yml\n $ANSIBLE_VAULT;1.1;AES256\n+(Vault ciphertext)\n+- shell: id\n");
+		changes.Diff.ShouldBe("diff --git a/ansible/site.yml\n $ANSIBLE_VAULT;1.1;AES256\n+(Vault ciphertext)\r\n+- shell: id\n");
 		const string git = "git --literal-pathspecs -C '/srv/it'\\''s'";
 		commands.Scripts.ShouldBe([
 			$"{git} cat-file -e '{Known}'",
 			$"{git} diff-tree -r --no-renames --ignore-submodules=none -z --name-status '{Known}' '{Head}'",
 			$"{git} log --no-show-signature --max-count=51 --format=%H%x1f%an%x1f%aI%x1f%s '{Known}'..'{Head}'",
-			$"{git} diff-tree -r --no-renames --ignore-submodules=none -p --no-ext-diff --no-textconv --no-color '{Known}' '{Head}' -- 'ansible' 'it'\\''s' '.gitattributes' '.gitmodules'"
+			$"{git} diff-tree -r --no-renames --ignore-submodules=none -p --no-ext-diff --no-textconv --no-color '{Known}' '{Head}' -- 'ansible' 'infra/it'\\''s' '.gitattributes' '.gitmodules' 'infra/.gitattributes'"
 		]);
 	}
 

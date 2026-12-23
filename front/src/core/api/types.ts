@@ -91,15 +91,21 @@ export interface RevisionChanges {
 	truncated: boolean;
 }
 
-export interface PendingRevision {
+/** What the operator approves, serialized by the Rebond. */
+export interface RevisionReview {
 	revision: string;
 	base: string;
-	/** Null when the last approved revision left the Git history. */
+	/** Null when the clone or the last approved revision is missing. */
 	changes: RevisionChanges | null;
-	/** Null when no passkey is enrolled on the Rebond. */
-	challenge: string | null;
-	expires: string;
+}
+
+export interface PendingRevision {
+	/** Serialized RevisionReview. */
+	content: string;
+	/** SHA-256 of the content. */
+	challenge: string;
 	relyingPartyId: string | null;
+	/** Passkeys enrolled on the Rebond. */
 	credentialIds: string[];
 	/** Why the Rebond refused the previous proof. */
 	error: string | null;

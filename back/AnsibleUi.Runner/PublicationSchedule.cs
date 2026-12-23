@@ -2,7 +2,7 @@ using AnsibleUi.Abstractions.Models;
 
 namespace AnsibleUi.Runner;
 
-/// <summary>Single runner loop. Refresh requests cannot override the retry delay.</summary>
+/// <summary>Single runner loop. Refresh requests from the API cannot override the retry delay.</summary>
 public sealed class PublicationSchedule(TimeProvider clock)
 {
 	private DateTimeOffset _next;
@@ -10,9 +10,10 @@ public sealed class PublicationSchedule(TimeProvider clock)
 	private Publication? _cached;
 	private int _failures;
 
-	public bool RequestRefresh()
+	/// <param name="force">An approval decision must not wait for the retry delay of an earlier failure.</param>
+	public bool RequestRefresh(bool force = false)
 	{
-		if (_failures != 0) return false;
+		if (_failures != 0 && !force) return false;
 		_cached = null;
 		_next = DateTimeOffset.MinValue;
 		return true;

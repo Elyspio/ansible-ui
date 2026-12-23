@@ -47,6 +47,8 @@ public sealed class ApprovalTests
 	private static RevisionGate Gate(Journal journal, ApprovalOptions options, RevisionChanges? changes, TimeProvider? clock = null, string pin = Pin) =>
 		new(journal, options, pin, "lab", (_, _, _) => Task.FromResult(changes), clock ?? TimeProvider.System);
 
+	private static string? Base(PendingRevision pending) => JsonDocument.Parse(pending.Content).RootElement.GetProperty("base").GetString();
+
 	private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
 	[Theory]
@@ -59,17 +61,18 @@ public sealed class ApprovalTests
 		var gate = Gate(journal, Options(key, "ansible"), Changes("ansible/site.yml"));
 		(await gate.CheckAsync(Pin, Ct)).ShouldBeNull();
 		var pending = (await gate.CheckAsync("next", Ct))!;
-		(pending.Base, pending.RelyingPartyId, pending.CredentialIds.Single()).ShouldBe((Pin, RelyingParty, Credential));
+		(Base(pending), pending.RelyingPartyId, pending.CredentialIds.Single()).ShouldBe((Pin, RelyingParty, Credential));
+		pending.Challenge.ShouldBe(Base64Url.EncodeToString(SHA256.HashData(Encoding.UTF8.GetBytes(pending.Content))));
 		(await gate.CheckAsync("next", Ct))!.Challenge.ShouldBe(pending.Challenge);
 
-		gate.TryApprove(Sign(key, pending.Challenge!)).ShouldBeTrue();
+		gate.TryApprove(Sign(key, pending.Challenge)).ShouldBeTrue();
 		(await gate.CheckAsync("next", Ct)).ShouldBeNull();
 		var restarted = Gate(journal, Options(key, "ansible"), Changes("ansible/site.yml"));
 		(await restarted.CheckAsync("next", Ct)).ShouldBeNull();
-		(await restarted.CheckAsync("later", Ct))!.Base.ShouldBe("next");
+		Base((await restarted.CheckAsync("later", Ct))!).ShouldBe("next");
 	}
 
-	public static TheoryData<string> Forgeries => ["origin", "party", "presence", "verification", "type", "cross", "credential", "key", "signature", "client", "junk"];
+	public static TheoryData<string> Forgeries => ["origin", "party", "presence", "verification", "backup", "type", "cross", "credential", "key", "signature", "client", "junk"];
 
 	[Theory]
 	[MemberData(nameof(Forgeries))]
@@ -79,7 +82,7 @@ public sealed class ApprovalTests
 		using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 		using var journal = new Journal(":memory:");
 		var gate = Gate(journal, Options(key), Changes("site.yml"));
-		var challenge = (await gate.CheckAsync("next", Ct))!.Challenge!;
+		var challenge = (await gate.CheckAsync("next", Ct))!.Challenge;
 		var valid = Sign(key, challenge);
 		var proof = forgery switch
 		{
@@ -87,6 +90,7 @@ public sealed class ApprovalTests
 			"party" => Sign(key, challenge, relyingParty: "evil.test"),
 			"presence" => Sign(key, challenge, flags: 0x04),
 			"verification" => Sign(key, challenge, flags: 0x01),
+			"backup" => Sign(key, challenge, flags: 0x15),
 			"type" => Sign(key, challenge, type: "webauthn.create"),
 			"cross" => Sign(key, challenge, crossOrigin: true),
 			"credential" => Sign(key, challenge, credential: "b3RoZXI"),
@@ -111,15 +115,15 @@ public sealed class ApprovalTests
 		using var journal = new Journal(":memory:");
 		var clock = new Clock();
 		var gate = Gate(journal, Options(key), Changes("site.yml"), clock);
-		var first = Sign(key, (await gate.CheckAsync("next", Ct))!.Challenge!);
+		var first = Sign(key, (await gate.CheckAsync("next", Ct))!.Challenge);
 		(await gate.CheckAsync("later", Ct))!.Revision.ShouldBe("later");
 		gate.TryApprove(first).ShouldBeFalse();
 
 		var second = (await gate.CheckAsync("later", Ct))!;
 		clock.Now = second.Expires;
-		gate.TryApprove(Sign(key, second.Challenge!)).ShouldBeFalse();
+		gate.TryApprove(Sign(key, second.Challenge)).ShouldBeFalse();
 
-		var third = Sign(key, (await gate.CheckAsync("later", Ct))!.Challenge!);
+		var third = Sign(key, (await gate.CheckAsync("later", Ct))!.Challenge);
 		var restarted = Gate(journal, Options(key), Changes("site.yml"), clock);
 		restarted.TryApprove(third).ShouldBeFalse();
 		await restarted.CheckAsync("later", Ct);
@@ -138,6 +142,8 @@ public sealed class ApprovalTests
 		(await gate.CheckAsync("next", Ct))!.Challenge.ShouldBe(first.Challenge);
 		clock.Now = clock.Now.AddMinutes(2);
 		(await gate.CheckAsync("next", Ct))!.Challenge.ShouldNotBe(first.Challenge);
+		// Signed just before the renewal, received just after.
+		gate.TryApprove(Sign(key, first.Challenge)).ShouldBeTrue();
 	}
 
 	[Fact]
@@ -146,7 +152,7 @@ public sealed class ApprovalTests
 		using var journal = new Journal(":memory:");
 		var watched = new ApprovalOptions { WatchedPaths = ["ansible"] }.Validate();
 		(await Gate(journal, watched, null).CheckAsync("rewritten", Ct)).ShouldNotBeNull();
-		(await Gate(journal, watched, Changes("ansible/site.yml")).CheckAsync("a", Ct))!.Challenge.ShouldBeNull();
+		(await Gate(journal, watched, Changes("ansible/site.yml")).CheckAsync("a", Ct))!.CredentialIds.ShouldBeEmpty();
 		(await Gate(journal, new(), Changes()).CheckAsync("a", Ct)).ShouldNotBeNull();
 		(await Gate(journal, watched, Changes()).CheckAsync("a", Ct)).ShouldBeNull();
 		journal.ApprovedRevision(Pin).ShouldBe("a");
@@ -203,5 +209,23 @@ public sealed class ApprovalTests
 		schedule.RequestRefresh().ShouldBeTrue();
 		await Tick();
 		checks.ShouldBe(3);
+	}
+
+	[Fact]
+	public async Task An_approval_decision_skips_the_retry_delay()
+	{
+		var schedule = new PublicationSchedule(new Clock());
+		var checks = 0;
+		Task Tick() => schedule.TryPublishAsync(() =>
+		{
+			checks++;
+			throw new HttpRequestException();
+		}, _ => throw new InvalidOperationException(), _ => Task.CompletedTask, Ct);
+
+		await Tick();
+		schedule.RequestRefresh().ShouldBeFalse();
+		schedule.RequestRefresh(force: true).ShouldBeTrue();
+		await Tick();
+		checks.ShouldBe(2);
 	}
 }

@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { openReview } from "@/core/webauthn/passkey";
 import { http } from "./client";
 import type {
 	Inventory,
@@ -90,9 +91,10 @@ export function useRepositoryStatus() {
 	});
 }
 
-export async function fetchPendingRevision(): Promise<PendingRevision | null> {
+export async function fetchPendingRevision() {
 	// The API answers 204 with an empty body when nothing is pending.
-	return (await http.get<PendingRevision | "">("/api/repository/pending")).data || null;
+	const { data } = await http.get<PendingRevision | "">("/api/repository/pending");
+	return data ? { ...data, ...(await openReview(data)) } : null;
 }
 
 export function usePendingRevision(enabled: boolean, approving: boolean) {

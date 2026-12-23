@@ -1,15 +1,18 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import type { PendingRevision } from "@/core/api/types";
-import { fromBase64Url, publicKeyFromAttestation, signApproval, toBase64Url } from "./passkey";
+import {
+	fromBase64Url,
+	openReview,
+	publicKeyFromAttestation,
+	signApproval,
+	toBase64Url,
+} from "./passkey";
 
 afterEach(() => vi.unstubAllGlobals());
 
 const pending: PendingRevision = {
-	revision: "b",
-	base: "a",
-	changes: null,
+	content: "{}",
 	challenge: "-_8",
-	expires: "2026-01-01T00:00:00Z",
 	relyingPartyId: "ansible.example.org",
 	credentialIds: ["AQI"],
 	error: null,
@@ -47,8 +50,18 @@ it("asks for user verification with the enrolled passkey and relays the assertio
 	]);
 });
 
+it("opens only the review hashed in the challenge", async () => {
+	const content = '{"revision":"b","diff":"é"}';
+	const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(content));
+	const challenge = toBase64Url(hash);
+	expect(await openReview({ content, challenge })).toMatchObject({ revision: "b" });
+	await expect(openReview({ content: content.replace("b", "c"), challenge })).rejects.toThrow(
+		"ne correspondent pas",
+	);
+});
+
 it("does not prompt when the Rebond has no passkey", async () => {
-	await expect(signApproval({ ...pending, challenge: null })).rejects.toThrow("aucune passkey");
+	await expect(signApproval({ ...pending, credentialIds: [] })).rejects.toThrow("aucune passkey");
 });
 
 it("extracts an importable P-256 key from an attestation", async () => {

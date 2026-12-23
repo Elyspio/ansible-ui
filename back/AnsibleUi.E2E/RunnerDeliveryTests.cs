@@ -114,8 +114,7 @@ public sealed class RunnerDeliveryTests(MongoCoordinationTests.MongoFixture mong
 	{
 		var ct = TestContext.Current.CancellationToken;
 		var store = new RunnerStore(mongo.Client.GetDatabase($"approval-{Guid.NewGuid():N}"), new Events());
-		var pending = new PendingRevision("new", "old", new([new("new", "Ada", "2026-01-01T00:00:00Z", "Change")], [new("M", "site.yml")], 2, "+line", false),
-			"challenge", DateTime.UtcNow.AddMinutes(10), "ansible.example.org", ["credential"]);
+		var pending = new PendingRevision("new", "content", "challenge", DateTime.UtcNow.AddMinutes(10), "ansible.example.org", ["credential"]);
 		var proof = new RevisionProof("challenge", "credential", "client", "authenticator", "signature");
 
 		await store.RejectRevisionAsync(pending, ct);
@@ -128,7 +127,7 @@ public sealed class RunnerDeliveryTests(MongoCoordinationTests.MongoFixture mong
 		(await store.RefreshAsync(ct)).ShouldBeFalse();
 		(await store.GetSnapshotAsync(ct)).Revision.ShouldBe("old");
 		var read = (await store.GetPendingRevisionAsync(ct))!;
-		read.Changes!.Commits.ShouldBe(pending.Changes!.Commits);
+		read.Content.ShouldBe("content");
 		read.CredentialIds.ShouldBe(["credential"]);
 		var status = await store.GetStatusAsync(ct);
 		(status.Revision, status.PendingRevision, status.IsApproving).ShouldBe(("old", "new", false));
@@ -137,11 +136,14 @@ public sealed class RunnerDeliveryTests(MongoCoordinationTests.MongoFixture mong
 			() => store.SubmitProofAsync(proof with { Challenge = "other" }, ct))).StatusCode.ShouldBe(409);
 		(await store.HasProofAsync(ct)).ShouldBeFalse();
 		(await store.SubmitProofAsync(proof, ct)).IsApproving.ShouldBeTrue();
-		// The worker repeating the same request must not lose the proof.
-		await store.RejectRevisionAsync(pending, ct);
+		// The worker repeating or renewing its request must not lose the proof.
+		await store.RejectRevisionAsync(pending with { Challenge = "renewed" }, ct);
 		(await store.HasProofAsync(ct)).ShouldBeTrue();
 		(await store.TakeProofAsync(ct)).ShouldBe(proof);
 		(await store.TakeProofAsync(ct)).ShouldBeNull();
+		// The worker never received it: the operator must be able to sign again.
+		await store.RejectRevisionAsync(pending, ct);
+		(await store.GetStatusAsync(ct)).IsApproving.ShouldBeFalse();
 
 		await store.RejectRevisionAsync(pending with { Challenge = "next", Error = "refused" }, ct);
 		(await store.GetStatusAsync(ct)).IsApproving.ShouldBeFalse();

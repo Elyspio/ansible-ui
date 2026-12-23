@@ -14,9 +14,6 @@ public sealed partial class GitRepository(
 	private const int MaxFiles = 500;
 	private const int MaxDiff = 200_000;
 
-	/// <summary>These root files can change how Git writes the watched paths.</summary>
-	private static readonly string[] GitFiles = [".gitattributes", ".gitmodules"];
-
 	private readonly GitRepositoryOptions _options = options.Value;
 
 	public async Task<string> GetRemoteRevisionAsync(CancellationToken ct = default)
@@ -68,7 +65,8 @@ public sealed partial class GitRepository(
 		RequireSuccess(names, "Could not compare the revisions");
 		var fields = RemoteFiles.SplitNul(names.StandardOutput).ToArray();
 		var all = fields.Chunk(2).Select(pair => new RevisionFile(pair[0], pair[1])).ToList();
-		var watched = all.Where(file => IsWatched(file.Path, watchedPaths)).ToList();
+		string[] paths = watchedPaths.Count == 0 ? [] : [.. watchedPaths, .. GitFiles(watchedPaths)];
+		var watched = all.Where(file => IsWatched(file.Path, paths)).ToList();
 
 		var log = await commands.ExecuteAsync(
 			$"{git} log --no-show-signature --max-count={MaxCommits + 1} --format=%H%x1f%an%x1f%aI%x1f%s {from}..{to}", ct);
@@ -80,8 +78,8 @@ public sealed partial class GitRepository(
 		var diff = "";
 		if (watched.Count > 0)
 		{
-			var paths = watchedPaths.Count == 0 ? "" : " -- " + string.Join(' ', watchedPaths.Concat(GitFiles).Select(PosixShell.Quote));
-			var patch = await commands.ExecuteAsync($"{tree} -p --no-ext-diff --no-textconv --no-color {from} {to}{paths}", ct);
+			var pathspec = paths.Length == 0 ? "" : " -- " + string.Join(' ', paths.Select(PosixShell.Quote));
+			var patch = await commands.ExecuteAsync($"{tree} -p --no-ext-diff --no-textconv --no-color {from} {to}{pathspec}", ct);
 			RequireSuccess(patch, "Could not read the changes");
 			diff = VaultLine().Replace(patch.StandardOutput, "$1(Vault ciphertext)");
 		}
@@ -90,14 +88,18 @@ public sealed partial class GitRepository(
 			commits.Count > MaxCommits || watched.Count > MaxFiles || diff.Length > MaxDiff);
 	}
 
-	private static bool IsWatched(string path, IReadOnlyCollection<string> watchedPaths) =>
-		watchedPaths.Count == 0 || GitFiles.Contains(path) ||
-		watchedPaths.Any(watched => path == watched || path.StartsWith(watched + "/", StringComparison.Ordinal));
+	/// <summary>Files outside the watched paths that change how Git writes them: attributes apply from every parent directory.</summary>
+	private static IEnumerable<string> GitFiles(IEnumerable<string> watchedPaths) => watchedPaths
+		.SelectMany(path => path.Select((character, index) => character == '/' ? path[..(index + 1)] + ".gitattributes" : null).OfType<string>())
+		.Distinct().Prepend(".gitmodules").Prepend(".gitattributes");
+
+	private static bool IsWatched(string path, string[] watchedPaths) =>
+		watchedPaths.Length == 0 || watchedPaths.Any(watched => path == watched || path.StartsWith(watched + "/", StringComparison.Ordinal));
 
 	private static string Shorten(string text) => text.Length > 200 ? text[..200] : text;
 
 	/// <summary>Vault ciphertext stays on the Rebond. Only full lines of it are masked, so nothing else can hide in the diff.</summary>
-	[GeneratedRegex(@"^([-+ ]\s*)[0-9a-f]{80}$", RegexOptions.Multiline)]
+	[GeneratedRegex(@"^([-+ ][ \t]*)[0-9a-f]{80}(?=\r?$)", RegexOptions.Multiline)]
 	private static partial Regex VaultLine();
 
 	public async Task<string> GetLocalRevisionAsync(CancellationToken ct = default)

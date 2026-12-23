@@ -41,11 +41,13 @@ var commands = new LocalCommands();
 var git = new GitRepository(commands, Options.Create(gitConfig));
 var files = new RepositoryFiles(commands, Options.Create(gitConfig),
 	Options.Create(new PublishedFilesOptions { AnsibleDirectory = relative == "." ? "" : relative }));
-var approval = (config.GetSection(ApprovalOptions.SectionName).Get<ApprovalOptions>() ?? new()).Validate();
-var gate = new RevisionGate(journal, approval, approved, audience, async (known, head, token) =>
+// Without this section the pin alone decides and no change is described to the API.
+var approval = config.GetSection(ApprovalOptions.SectionName).Get<ApprovalOptions>()?.Validate();
+var gate = approval is null ? null : new RevisionGate(journal, approval, approved, audience, async (known, head, token) =>
 {
-	if (Directory.Exists(Path.Combine(root, ".git"))) await git.FetchAsync(token);
-	else await git.SynchronizeAsync(token);
+	// Cloning would check out the unapproved revision.
+	if (!Directory.Exists(Path.Combine(root, ".git"))) return null;
+	await git.FetchAsync(token);
 	return await git.CompareAsync(known, head, approval.WatchedPaths, token);
 }, TimeProvider.System);
 var ansible = new AnsibleRebond(commands, Options.Create(new AnsibleOptions { WorkingDirectory = directory }));
@@ -59,9 +61,12 @@ var publications = new PublicationSchedule(TimeProvider.System);
 async Task<string> SynchronizeAsync()
 {
 	var head = await git.GetRemoteRevisionAsync(ct);
-	if (await gate.CheckAsync(head, ct) is { } pending)
+	var pending = gate is null ? null : await gate.CheckAsync(head, ct);
+	if (pending is not null || (gate is null && head != approved))
 	{
-		using var rejected = await http.PostAsJsonAsync("pending", pending, ct);
+		using var rejected = pending is null
+			? await http.PostAsync("unapproved", null, ct)
+			: await http.PostAsJsonAsync("pending", pending, ct);
 		rejected.EnsureSuccessStatusCode();
 		throw new UnapprovedRevisionException();
 	}
@@ -79,9 +84,9 @@ async Task ApproveAsync()
 	using var response = await http.PostAsync("proof", null, ct);
 	response.EnsureSuccessStatusCode();
 	if (response.StatusCode == HttpStatusCode.NoContent) return;
-	gate.TryApprove((await response.Content.ReadFromJsonAsync<RevisionProof>(ct))!);
+	gate?.TryApprove((await response.Content.ReadFromJsonAsync<RevisionProof>(ct))!);
 	// Publish the approved revision, or the reason of the refusal, without waiting for the next check.
-	publications.RequestRefresh();
+	publications.RequestRefresh(force: true);
 }
 
 async Task<Publication> CollectAsync(string revision)

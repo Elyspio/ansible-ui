@@ -20,22 +20,25 @@ import { DiffView } from "./DiffView";
 import { EnrollPasskeyDialog } from "./EnrollPasskeyDialog";
 
 export function ApprovalDialog({
-	open,
+	revision,
 	approving,
 	onClose,
 }: {
-	open: boolean;
+	/** Revision the operator opened. Closed when null. */
+	revision: string | null;
 	approving: boolean;
 	onClose: () => void;
 }) {
-	const { data: pending, error } = usePendingRevision(open, approving);
+	const open = revision !== null;
+	const { data, error } = usePendingRevision(open, approving);
+	const pending = data?.revision === revision ? data : null;
 	const approve = useApproveRevision();
 	const { enqueueSnackbar } = useSnackbar();
 	const [enrolling, setEnrolling] = useState(false);
 
 	const submit = () => {
-		if (!pending) return;
-		approve.mutate(pending.revision, {
+		if (!revision) return;
+		approve.mutate(revision, {
 			onError: (failure) =>
 				enqueueSnackbar(`Approbation impossible : ${errorMessage(failure)}`, {
 					variant: "error",
@@ -55,12 +58,18 @@ export function ApprovalDialog({
 			</DialogTitle>
 			<DialogContent sx={{ display: "grid", gap: 2, alignContent: "start" }}>
 				{error && <Alert severity="error">{errorMessage(error)}</Alert>}
+				{data && !pending && (
+					<Alert severity="warning">
+						Une autre révision est arrivée. Fermez cette fenêtre, puis relisez les
+						modifications.
+					</Alert>
+				)}
 				{pending?.error && !approving && (
 					<Alert severity="error">
 						Le Rebond a refusé la dernière approbation : {pending.error}
 					</Alert>
 				)}
-				{pending && !pending.challenge && (
+				{pending && !pending.credentialIds.length && (
 					<Alert
 						severity="info"
 						action={
@@ -77,8 +86,8 @@ export function ApprovalDialog({
 						<Changes changes={pending.changes} />
 					) : (
 						<Alert severity="warning">
-							La dernière révision approuvée est absente de l’historique. Comparez les
-							révisions dans la forge avant d’approuver.
+							Comparaison impossible sur le Rebond. Comparez les révisions dans la
+							forge avant d’approuver.
 						</Alert>
 					))}
 			</DialogContent>
@@ -89,7 +98,7 @@ export function ApprovalDialog({
 				<Button
 					variant="contained"
 					startIcon={<KeyRoundedIcon />}
-					disabled={!pending?.challenge}
+					disabled={!pending?.credentialIds.length}
 					loading={approve.isPending || approving}
 					onClick={submit}
 				>

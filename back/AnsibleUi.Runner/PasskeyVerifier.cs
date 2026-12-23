@@ -16,6 +16,8 @@ public sealed class PasskeyVerifier
 {
 	private const byte UserPresent = 0x01;
 	private const byte UserVerified = 0x04;
+	private const byte BackupEligible = 0x08;
+	private const byte BackedUp = 0x10;
 	private const string P256 = "1.2.840.10045.3.1.7";
 
 	private readonly Dictionary<string, PublicKey> _keys = [];
@@ -60,7 +62,7 @@ public sealed class PasskeyVerifier
 			if (data.GetProperty("type").GetString() != "webauthn.get") throw new InvalidDataException("Wrong ceremony");
 			if (data.GetProperty("challenge").GetString() != challenge) throw new InvalidDataException("Wrong challenge");
 			if (data.GetProperty("origin").GetString() != _origin) throw new InvalidDataException("Wrong origin");
-			if (data.TryGetProperty("crossOrigin", out var cross) && cross.GetBoolean())
+			if ((data.TryGetProperty("crossOrigin", out var cross) && cross.GetBoolean()) || data.TryGetProperty("topOrigin", out _))
 				throw new InvalidDataException("Cross-origin approval");
 		}
 		catch (Exception ex) when (ex is FormatException or JsonException or KeyNotFoundException or InvalidOperationException)
@@ -73,6 +75,7 @@ public sealed class PasskeyVerifier
 			throw new InvalidDataException("Wrong relying party");
 		if ((authenticator[32] & (UserPresent | UserVerified)) != (UserPresent | UserVerified))
 			throw new InvalidDataException("User not verified");
+		if ((authenticator[32] & (BackupEligible | BackedUp)) == BackedUp) throw new InvalidDataException("Inconsistent backup flags");
 
 		byte[] signed = [.. authenticator, .. SHA256.HashData(client)];
 		if (!VerifySignature(key, signed, signature)) throw new InvalidDataException("Invalid signature");

@@ -6,10 +6,13 @@ import { ApprovalDialog } from "./ApprovalDialog";
 /** Shown on every page while the Rebond waits for the operator. New Runs are refused meanwhile. */
 export function ApprovalBanner() {
 	const { data } = useRepositoryStatus();
-	// Tied to one revision: the dialog must not reopen by itself for the next one.
+	if (!data?.pendingRevision) return null;
+	return <PendingBanner revision={data.pendingRevision} approving={data.isApproving} />;
+}
+
+/** Unmounted once nothing is pending, so the dialog never reopens by itself for a later revision. */
+function PendingBanner({ revision, approving }: { revision: string; approving: boolean }) {
 	const [reviewing, setReviewing] = useState<string | null>(null);
-	const revision = data?.pendingRevision;
-	if (!revision) return null;
 
 	return (
 		<>
@@ -22,13 +25,13 @@ export function ApprovalBanner() {
 					</Button>
 				}
 			>
-				{data.isApproving
+				{approving
 					? "Approbation transmise : le Rebond la vérifie, puis publie la révision."
 					: `Nouvelle révision ${revision.slice(0, 8)} à approuver. Aucun Run possible d’ici là.`}
 			</Alert>
 			<ApprovalDialog
-				open={reviewing === revision}
-				approving={data.isApproving}
+				revision={reviewing}
+				approving={approving}
 				onClose={() => setReviewing(null)}
 			/>
 		</>

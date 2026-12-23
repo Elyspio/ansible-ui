@@ -1,4 +1,4 @@
-import type { PendingRevision, RevisionProof } from "@/core/api/types";
+import type { PendingRevision, RevisionProof, RevisionReview } from "@/core/api/types";
 
 const ES256 = -7;
 const RS256 = -257;
@@ -24,9 +24,19 @@ export function passkeyError(error: unknown): unknown {
 		: error;
 }
 
+/** Refuses content that is not the one behind the challenge: the relay may be compromised. */
+export async function openReview(
+	pending: Pick<PendingRevision, "content" | "challenge">,
+): Promise<RevisionReview> {
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pending.content));
+	if (toBase64Url(digest) !== pending.challenge)
+		throw new Error("les modifications affichées ne correspondent pas à la demande du Rebond");
+	return JSON.parse(pending.content) as RevisionReview;
+}
+
 /** Signs the challenge of the Rebond. It alone verifies the result. */
 export async function signApproval(pending: PendingRevision): Promise<RevisionProof> {
-	if (!pending.challenge || !pending.relyingPartyId)
+	if (!pending.credentialIds.length || !pending.relyingPartyId)
 		throw new Error("aucune passkey enregistrée sur le Rebond");
 	const credential = (await navigator.credentials.get({
 		publicKey: {
