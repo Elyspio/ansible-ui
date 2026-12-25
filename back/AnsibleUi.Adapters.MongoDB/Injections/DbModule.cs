@@ -1,4 +1,5 @@
 using AnsibleUi.Abstractions.Interfaces;
+using AnsibleUi.Adapters.MongoDB.Coordination;
 using AnsibleUi.Adapters.MongoDB.Mongo;
 using AnsibleUi.Adapters.MongoDB.Repositories;
 using Microsoft.Extensions.Configuration;
@@ -23,7 +24,9 @@ public static class DbModule
 		services.AddSingleton(sp => sp.GetRequiredService<IMongoClient>().GetDatabase(dbName));
 
 		services.AddSingleton<IRunRepository, RunRepository>();
-		services.AddSingleton<IDraftRepository, DraftRepository>();
+		// Shared by every API replica: published repository state and cross-replica locks.
+		services.AddSingleton<IRepositoryStateStore, RepositoryStateStore>();
+		services.AddSingleton<IDistributedLock, MongoDistributedLock>();
 
 		return services;
 	}

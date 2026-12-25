@@ -50,7 +50,7 @@ public sealed class RepositoryFilesTests
 
 	private static RepositoryFiles Create(FakeCommands commands) => new(commands,
 		Options.Create(new GitRepositoryOptions { Path = "/srv/ansible", Url = "ssh://git@example/ansible.git", Branch = "main" }),
-		Options.Create(new DraftWorkspaceOptions { Root = "/srv/ansible.drafts", AnsibleDirectory = "ansible" }));
+		Options.Create(new PublishedFilesOptions { AnsibleDirectory = "ansible" }));
 
 	private sealed class FakeCommands(string output) : IRemoteCommandExecutor
 	{
@@ -61,8 +61,5 @@ public sealed class RepositoryFilesTests
 			LastScript = script;
 			return Task.FromResult(new RemoteCommandResult(output, "", 0));
 		}
-
-		public Task<RemoteCommandResult> ExecuteStreamingAsync(string script, Func<string, Task> onOutput, CancellationToken ct = default) =>
-			throw new NotSupportedException();
 	}
 }

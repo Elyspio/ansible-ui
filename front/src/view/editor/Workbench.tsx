@@ -12,7 +12,6 @@ export function Workbench({
 	tabs,
 	side,
 	status,
-	overlay,
 	children,
 }: {
 	header: ReactNode;
@@ -20,7 +19,6 @@ export function Workbench({
 	side?: ReactNode;
 	status?: ReactNode;
 	/** Floating layer anchored to the editor's bottom-right corner (commit composer). */
-	overlay?: ReactNode;
 	children: ReactNode;
 }) {
 	return (
@@ -64,7 +62,6 @@ export function Workbench({
 				<Box sx={{ minHeight: 0, minWidth: 0, display: "flex", flexDirection: "column" }}>
 					{children}
 				</Box>
-				{overlay}
 			</Box>
 			{status}
 		</Box>

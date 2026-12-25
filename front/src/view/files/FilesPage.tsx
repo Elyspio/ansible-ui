@@ -1,11 +1,8 @@
-import { useState } from "react";
 import { useSearchParams } from "react-router";
-import { Alert, Box, Button, Skeleton, Typography } from "@mui/material";
-import EditNoteRoundedIcon from "@mui/icons-material/EditNoteRounded";
+import { Alert, Box, Skeleton, Typography } from "@mui/material";
 import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
-import { useMe, usePublishedFile, usePublishedFiles } from "@/core/api/queries";
+import { usePublishedFile, usePublishedFiles } from "@/core/api/queries";
 import { EmptyState } from "@/view/components/EmptyState";
-import { CreateDraftDialog } from "@/view/drafts/CreateDraftDialog";
 import { FileNotice } from "@/view/editor/FileNotice";
 import { FileTree } from "@/view/editor/FileTree";
 import { LazyCodeEditor } from "@/view/editor/LazyCodeEditor";
@@ -18,15 +15,13 @@ import {
 	WorkbenchHeader,
 } from "@/view/editor/Workbench";
 
-/** Read-only Dépôt Ansible at the Révision distante; editors start a draft from here. */
+/** Read-only Dépôt Ansible at the Révision distante. */
 export function FilesPage() {
-	const me = useMe();
 	const files = usePublishedFiles();
 	const [params, setParams] = useSearchParams();
 	const selected = params.get("path");
 	const revision = files.data?.revision;
 	const file = usePublishedFile(revision, selected);
-	const [creating, setCreating] = useState(false);
 
 	const select = (path: string) => setParams({ path }, { replace: true });
 
@@ -39,17 +34,6 @@ export function FilesPage() {
 						<Typography sx={{ color: "text.secondary", fontSize: 12 }}>
 							Dépôt Ansible
 						</Typography>
-					}
-					actions={
-						me.data?.canEdit && (
-							<Button
-								variant="contained"
-								startIcon={<EditNoteRoundedIcon />}
-								onClick={() => setCreating(true)}
-							>
-								{selected ? "Edit in a draft" : "New draft"}
-							</Button>
-						)
 					}
 				/>
 			}
@@ -116,20 +100,9 @@ export function FilesPage() {
 				<EmptyState
 					icon={<DescriptionOutlinedIcon />}
 					title={selected ? "Opening…" : "Pick a file"}
-					hint={
-						selected
-							? undefined
-							: "Browse the Dépôt Ansible as the Rebond runs it. Changes go through a draft."
-					}
+					hint={selected ? undefined : "Browse the Dépôt Ansible as the Rebond runs it."}
 				/>
 			)}
-
-			<CreateDraftDialog
-				open={creating}
-				initialTitle={selected ? `Update ${selected.split("/").pop()}` : ""}
-				openPath={selected}
-				onClose={() => setCreating(false)}
-			/>
 		</Workbench>
 	);
 }

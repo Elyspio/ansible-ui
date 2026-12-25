@@ -1,7 +1,8 @@
-import { useEffect, type ReactNode } from "react";
+import axios from "axios";
+import { useState, useEffect, type ReactNode } from "react";
 import { AuthProvider as OidcProvider, useAuth as useOidc } from "react-oidc-context";
 import { runtimeConfig, runtimeConfigError } from "@/config/runtime";
-import { setAccessToken } from "@/core/api/client";
+import { http, setAccessToken } from "@/core/api/client";
 import { AppAuthContext, type AppAuth } from "./useAuth";
 import { Splash } from "@/view/components/Splash";
 
@@ -24,6 +25,14 @@ const oidcConfig = {
 
 function OidcBridge({ children }: { children: ReactNode }) {
 	const oidc = useOidc();
+	const [denied, setDenied] = useState(false);
+	useEffect(() => {
+		const id = http.interceptors.response.use(undefined, (error: unknown) => {
+			if (axios.isAxiosError(error) && error.response?.status === 403) setDenied(true);
+			throw error;
+		});
+		return () => http.interceptors.response.eject(id);
+	}, []);
 	// Populate the shared token before children mount: their effects can start the
 	// SignalR connection on this same render.
 	setAccessToken(oidc.user?.access_token ?? null);
@@ -43,6 +52,14 @@ function OidcBridge({ children }: { children: ReactNode }) {
 	if (oidc.isLoading || !oidc.isAuthenticated || !oidc.user)
 		return <Splash title="Signing in…" subtitle="Redirecting to the identity provider" />;
 
+	if (denied)
+		return (
+			<Splash
+				title="Access denied"
+				subtitle="Only the configured Keycloak operator can use this application."
+				loading={false}
+			/>
+		);
 	const profile = oidc.user.profile;
 	const value: AppAuth = {
 		user: {

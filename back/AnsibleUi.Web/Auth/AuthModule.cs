@@ -36,9 +36,14 @@ public static class AuthModule
 				};
 			});
 
-		services.AddAuthorization(options => options.AddPolicy(AuthPolicies.Editor, policy =>
-			policy.RequireAuthenticatedUser().RequireAssertion(context =>
-				UserClaims.Roles(context.User, auth.Audience).Contains(auth.EditorRole))));
+		var runner = config.GetSection("Runner").Get<Runner.RunnerOptions>() ?? new();
+		services.AddAuthorization(options =>
+		{
+			options.DefaultPolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder().RequireAuthenticatedUser().RequireAssertion(context =>
+				!string.IsNullOrWhiteSpace(runner.Subject) &&
+				(context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ??
+				 context.User.FindFirst("sub")?.Value) == runner.Subject).Build();
+		});
 		return services;
 	}
 
@@ -47,10 +52,4 @@ public static class AuthModule
 		return Uri.TryCreate(authority, UriKind.Absolute, out var uri) &&
 		       (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
 	}
-}
-
-public static class AuthPolicies
-{
-	/// <summary>Brouillons: holders can run unreviewed code on every managed host.</summary>
-	public const string Editor = "editor";
 }

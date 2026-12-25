@@ -13,10 +13,10 @@ namespace AnsibleUi.Adapters.Git;
 public sealed class RepositoryFiles(
 	IRemoteCommandExecutor commands,
 	IOptions<GitRepositoryOptions> gitOptions,
-	IOptions<DraftWorkspaceOptions> draftOptions) : IRepositoryFiles
+	IOptions<PublishedFilesOptions> filesOptions) : IRepositoryFiles
 {
 	private readonly string _repository = gitOptions.Value.Path;
-	private readonly string _ansibleDirectory = draftOptions.Value.AnsibleDirectory;
+	private readonly string _ansibleDirectory = filesOptions.Value.AnsibleDirectory;
 
 	public async Task<IReadOnlyList<string>> ListFilesAsync(string revision, CancellationToken ct = default)
 	{

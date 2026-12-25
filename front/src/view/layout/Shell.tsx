@@ -16,13 +16,12 @@ import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
 import HistoryRoundedIcon from "@mui/icons-material/HistoryRounded";
 import DnsRoundedIcon from "@mui/icons-material/DnsRounded";
 import FolderOpenRoundedIcon from "@mui/icons-material/FolderOpenRounded";
-import EditNoteRoundedIcon from "@mui/icons-material/EditNoteRounded";
 import DarkModeRoundedIcon from "@mui/icons-material/DarkModeRounded";
 import LightModeRoundedIcon from "@mui/icons-material/LightModeRounded";
 import { appVersion } from "@/config/runtime";
 import { mono, type Mode } from "@/config/theme";
 import { useAuth } from "@/core/auth/useAuth";
-import { useMe } from "@/core/api/queries";
+import { ApprovalBanner } from "@/view/approval/ApprovalBanner";
 import { RepositoryStatusPanel } from "./RepositoryStatusPanel";
 
 const NAV = [
@@ -31,9 +30,6 @@ const NAV = [
 	{ to: "/inventory", label: "Inventory", icon: <DnsRoundedIcon /> },
 	{ to: "/files", label: "Files", icon: <FolderOpenRoundedIcon /> },
 ];
-
-// Drafts run unreviewed code on managed hosts: shown only to editors.
-const EDITOR_NAV = [{ to: "/drafts", label: "Drafts", icon: <EditNoteRoundedIcon /> }];
 
 const SIDEBAR_WIDTH = 216;
 
@@ -47,8 +43,7 @@ export function Shell({
 	children: ReactNode;
 }) {
 	const { user } = useAuth();
-	const me = useMe();
-	const nav = me.data?.canEdit ? [...NAV, ...EDITOR_NAV] : NAV;
+	const nav = NAV;
 	const { pathname } = useLocation();
 
 	return (
@@ -145,6 +140,7 @@ export function Shell({
 				component="main"
 				sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}
 			>
+				<ApprovalBanner />
 				{children}
 			</Box>
 		</Box>

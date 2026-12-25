@@ -7,7 +7,7 @@ namespace AnsibleUi.Web.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/inventory")]
-public sealed class InventoryController(IRepositorySynchronizer synchronizer) : ControllerBase
+public sealed class InventoryController(IPublishedRepository synchronizer) : ControllerBase
 {
 	[HttpGet]
 	public async Task<IActionResult> Get(CancellationToken ct)

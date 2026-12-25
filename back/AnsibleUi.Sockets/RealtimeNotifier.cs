@@ -2,24 +2,30 @@ using AnsibleUi.Abstractions.Interfaces;
 using AnsibleUi.Abstractions.Models;
 using AnsibleUi.Sockets.Hubs;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Logging;
 
 namespace AnsibleUi.Sockets;
 
-public sealed class RealtimeNotifier(IHubContext<RunHub> hub) : IRealtimeNotifier
+/// <summary>
+///     Best effort: REST stays the source of truth, so a failed broadcast (Redis backplane unreachable)
+///     is logged and never fails the Run or the synchronization that triggered it.
+/// </summary>
+public sealed class RealtimeNotifier(IHubContext<RunHub> hub, ILogger<RealtimeNotifier> logger) : IRealtimeNotifier
 {
-	public Task RunOutputAsync(Guid runId, string chunk)
+	public Task RunOutputAsync(Guid runId, string chunk, int sequence = -1, int count = 1)
 	{
-		return hub.Clients.Group(RunHub.GroupName(runId)).SendAsync("runOutput", runId, chunk);
+		return SendAsync("runOutput", hub.Clients.Group(RunHub.GroupName(runId)), runId, chunk, sequence, count);
 	}
 
 	public Task RunChangedAsync(Run run)
 	{
-		return hub.Clients.All.SendAsync("runChanged", new
+		return SendAsync("runChanged", hub.Clients.All, new
 		{
 			id = run.Id,
 			playbook = run.Playbook,
 			options = run.Options,
 			draft = run.Draft,
+			revision = run.Revision,
 			status = run.Status.ToString(),
 			requestedBy = run.RequestedBy,
 			createdAt = run.CreatedAt,
@@ -32,30 +38,22 @@ public sealed class RealtimeNotifier(IHubContext<RunHub> hub) : IRealtimeNotifie
 
 	public Task RepositoryChangedAsync(RepositoryStatus status)
 	{
-		return hub.Clients.All.SendAsync("repositoryChanged", status);
+		return SendAsync("repositoryChanged", hub.Clients.All, status);
 	}
 
 	public Task RepositoryStatusChangedAsync(RepositoryStatus status)
 	{
-		return hub.Clients.All.SendAsync("repositoryStatusChanged", status);
+		return SendAsync("repositoryStatusChanged", hub.Clients.All, status);
 	}
-
-	public Task DraftChangedAsync(Draft draft)
+	private async Task SendAsync(string method, IClientProxy clients, params object?[] args)
 	{
-		return hub.Clients.All.SendAsync("draftChanged", new
+		try
 		{
-			id = draft.Id,
-			title = draft.Title,
-			branch = draft.Branch,
-			baseRevision = draft.BaseRevision,
-			headRevision = draft.HeadRevision,
-			createdBy = draft.CreatedBy,
-			createdAt = draft.CreatedAt,
-			updatedAt = draft.UpdatedAt,
-			status = draft.Status.ToString(),
-			closedAt = draft.ClosedAt,
-			pullRequestNumber = draft.PullRequestNumber,
-			pullRequestUrl = draft.PullRequestUrl
-		});
+			await clients.SendCoreAsync(method, args);
+		}
+		catch (Exception e)
+		{
+			logger.LogWarning(e, "Could not broadcast {Method}", method);
+		}
 	}
 }

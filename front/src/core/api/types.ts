@@ -21,6 +21,7 @@ export interface Run {
 	options: RunOptions;
 	/** Set for a Run de brouillon. */
 	draft: DraftRunSource | null;
+	revision?: string;
 	status: RunStatus;
 	requestedBy: string;
 	createdAt: string;
@@ -29,6 +30,7 @@ export interface Run {
 	exitCode: number | null;
 	/** Present on the detail endpoint only; history lists omit it. */
 	output?: string[];
+	nextSequence?: number;
 	recap: HostRecap[];
 }
 
@@ -42,14 +44,6 @@ export interface InventoryGroup {
 	name: string;
 	hosts: string[];
 	children: string[];
-}
-
-/** Inventory of a Brouillon as Ansible parses it; mirrors InventoryValidation. Never carries vars. */
-export interface InventoryValidation {
-	valid: boolean;
-	error: string | null;
-	groups: InventoryGroup[];
-	hosts: string[];
 }
 
 export interface Inventory {
@@ -75,20 +69,60 @@ export interface RepositoryStatus {
 	revision: string | null;
 	remoteRevision: string | null;
 	lastCheckedAt: string | null;
+	lastHeartbeatAt?: string | null;
 	lastSynchronizedAt: string | null;
 	isSynchronizing: boolean;
 	isRunningPlaybook: boolean;
 	isDegraded: boolean;
 	error: string | null;
+	/** Upstream revision waiting for the operator; Runs are refused meanwhile. */
+	pendingRevision: string | null;
+	/** A passkey proof was submitted and the Rebond has not answered yet. */
+	isApproving: boolean;
 }
 
-/** What the signed-in user may do; mirrors GET /api/me. */
-export interface Me {
-	name: string;
-	canEdit: boolean;
+export interface RevisionChanges {
+	commits: { hash: string; author: string; date: string; subject: string }[];
+	/** Changed files inside the watched paths. */
+	files: { status: string; path: string }[];
+	/** Number of changed files outside the watched paths, absent from the diff. */
+	otherFiles: number;
+	diff: string;
+	truncated: boolean;
 }
 
-/** Run de brouillon source: the pushed Brouillon commit a Run executes. */
+/** What the operator approves, serialized by the Rebond. */
+export interface RevisionReview {
+	revision: string;
+	base: string;
+	/** Null when the clone or the last approved revision is missing. */
+	changes: RevisionChanges | null;
+}
+
+export interface PendingRevision {
+	/** Serialized RevisionReview. */
+	content: string;
+	/** SHA-256 of the content. */
+	challenge: string;
+	relyingPartyId: string | null;
+	/** Passkeys enrolled on the Rebond. */
+	credentialIds: string[];
+	/** Why the Rebond refused the previous proof. */
+	error: string | null;
+}
+
+/** Pending revision whose content matches its challenge. */
+export type OpenedRevision = PendingRevision & { review: RevisionReview };
+
+/** WebAuthn assertion, base64url encoded. */
+export interface RevisionProof {
+	challenge: string;
+	credentialId: string;
+	clientData: string;
+	authenticatorData: string;
+	signature: string;
+}
+
 export interface DraftRunSource {
 	draftId: string;
 	title: string;
@@ -97,56 +131,6 @@ export interface DraftRunSource {
 	pullRequestUrl: string | null;
 }
 
-export type DraftStatus = "Open" | "Merged" | "Closed" | "Abandoned";
-
-export interface Draft {
-	id: string;
-	title: string;
-	branch: string;
-	baseRevision: string;
-	headRevision: string | null;
-	createdBy: string;
-	createdAt: string;
-	updatedAt: string;
-	status: DraftStatus;
-	closedAt: string | null;
-	pullRequestNumber: number | null;
-	pullRequestUrl: string | null;
-}
-
-export type DraftFileChangeKind = "Added" | "Modified" | "Deleted" | "Renamed";
-
-export interface DraftFileChange {
-	path: string;
-	kind: DraftFileChangeKind;
-	previousPath: string | null;
-}
-
-export interface DraftWorkspaceStatus {
-	headRevision: string;
-	pushedRevision: string | null;
-	ahead: number;
-	behind: number;
-	hasUncommittedChanges: boolean;
-	changes: DraftFileChange[];
-}
-
-export type CommitCheckState = "None" | "Pending" | "Success" | "Failure";
-
-export interface CommitChecks {
-	state: CommitCheckState;
-	targetUrl: string | null;
-}
-
-export interface DraftDetail {
-	draft: Draft;
-	/** Null once the Brouillon is closed. */
-	workspace: DraftWorkspaceStatus | null;
-	/** Null before the first push or when the forge is unreachable. */
-	checks: CommitChecks | null;
-}
-
-/** Text file of the Dépôt Ansible; content is null for binary or oversized files. */
 export interface RepositoryFile {
 	path: string;
 	content: string | null;

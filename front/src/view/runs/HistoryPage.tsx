@@ -7,7 +7,7 @@ import { mono } from "@/config/theme";
 import { StatusChip } from "@/view/components/StatusChip";
 import { RecapBadges } from "@/view/components/RecapBadges";
 import { EmptyState } from "@/view/components/EmptyState";
-import { DraftRunChip } from "@/view/drafts/DraftRunChip";
+import { DraftRunChip } from "./DraftRunChip";
 import { RunAgainButton } from "./RunAgainButton";
 
 export function HistoryPage() {
@@ -80,7 +80,7 @@ export function HistoryPage() {
 								<Typography noWrap sx={{ ...mono, fontSize: 13, fontWeight: 600 }}>
 									{run.playbook}
 								</Typography>
-								{run.draft && <DraftRunChip draft={run.draft} link={false} />}
+								{run.draft && <DraftRunChip draft={run.draft} />}
 								<Typography
 									variant="body2"
 									noWrap

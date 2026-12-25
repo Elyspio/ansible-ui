@@ -1,8 +1,17 @@
+using System.Text.Json.Serialization;
+
 namespace AnsibleUi.Abstractions.Models;
 
 /// <summary>A single execution of a playbook, from submission to terminal state.</summary>
 public sealed class Run
 {
+	[JsonIgnore] public SignedJob? Authorization { get; set; }
+	[JsonIgnore] public bool Active { get; set; }
+	[JsonIgnore] public Guid? Attempt { get; set; }
+	public int NextSequence { get; set; }
+	public DateTime? LastContact { get; set; }
+	public string? Revision { get; set; }
+
 	public Guid Id { get; init; } = Guid.CreateVersion7();
 
 	/// <summary>Playbook path relative to the Ansible directory (e.g. "playbooks/network/deploy_haproxy.yaml").</summary>
@@ -30,6 +39,13 @@ public sealed class Run
 
 	/// <summary>Per-host summary parsed from the final PLAY RECAP; empty until finished.</summary>
 	public List<HostRecap> Recap { get; set; } = [];
+
+	/// <summary>
+	///     Cancel request for a Running Run, persisted so it reaches the replica executing it. Internal
+	///     coordination only: never serialized to clients.
+	/// </summary>
+	[JsonIgnore]
+	public bool CancelRequested { get; set; }
 }
 
 /// <summary>Launch options — the only knobs exposed in v1.</summary>

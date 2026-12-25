@@ -1,4 +1,5 @@
 import {
+	HttpTransportType,
 	HubConnection,
 	HubConnectionBuilder,
 	HubConnectionState,
@@ -24,6 +25,11 @@ export function getRunsHub(): HubConnection {
 		connection = new HubConnectionBuilder()
 			.withUrl(`${apiBaseUrl}/hubs/runs`, {
 				accessTokenFactory: () => getAccessToken() ?? "",
+				// Several API replicas sit behind the ingress: a negotiated connection id only exists on
+				// the replica that issued it. One WebSocket request lands on a single replica, so no
+				// sticky sessions are needed; the Redis backplane delivers messages from the others.
+				skipNegotiation: true,
+				transport: HttpTransportType.WebSockets,
 			})
 			.withAutomaticReconnect()
 			.configureLogging(LogLevel.Warning)

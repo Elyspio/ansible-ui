@@ -1,0 +1,162 @@
+using AnsibleUi.Core.Services;
+using Microsoft.Extensions.Options;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using AnsibleUi.Abstractions.Interfaces;
+using AnsibleUi.Abstractions.Models;
+using AnsibleUi.Adapters.MongoDB.Repositories;
+using AnsibleUi.Web.Runner;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using MongoDB.Driver;
+
+namespace AnsibleUi.E2E;
+
+public sealed class RunnerDeliveryTests(MongoCoordinationTests.MongoFixture mongo) : IClassFixture<MongoCoordinationTests.MongoFixture>
+{
+	[Fact]
+	public async Task Replicas_recover_same_assignment_and_deduplicate_progress()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var database = mongo.Client.GetDatabase($"runner-{Guid.NewGuid():N}");
+		var repo = new RunRepository(database);
+		var events = new Events();
+		var store = new RunnerStore(database, events);
+		using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+		var path = Path.GetTempFileName();
+		try
+		{
+			await File.WriteAllTextAsync(path, key.ExportPkcs8PrivateKeyPem(), ct);
+			await store.EnsureIndexAsync(ct);
+			(await store.GetStatusAsync(ct)).LastHeartbeatAt.ShouldBeNull();
+			await store.HeartbeatAsync(ct);
+			(await new RunnerStore(database, events).GetStatusAsync(ct)).LastHeartbeatAt.ShouldNotBeNull();
+			using var credentials = new RunnerCredentials(Options.Create(new RunnerOptions
+			{
+				Subject = "operator", Audience = "test", SigningKeyPath = path, TokenSha256 = new string('a', 64)
+			}));
+			var signer = new JobSigner(credentials, store, Options.Create(new Web.Auth.AuthOptions { Authority = "issuer" }));
+			var run = new Run { Playbook = "playbooks/ping.yml", RequestedBy = "user", Options = new() };
+			await store.PublishAsync(new(new("revision", [Playbook.FromPath(run.Playbook)], new([], [])), []), ct);
+			var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "operator")], "test"));
+			var forbidden = await Should.ThrowAsync<AnsibleUi.Abstractions.Exceptions.HttpException>(() => signer.AuthorizeAsync(run, new ClaimsPrincipal(), ct));
+			forbidden.StatusCode.ShouldBe(403);
+			await signer.AuthorizeAsync(run, user, ct);
+			await repo.InsertAsync(run, ct);
+			RunnerController Replica() => new(new RunnerStore(database, events), new RunnerDelivery(store, events), credentials)
+			{
+				ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+			};
+			await store.SynchronizeAsync(ct);
+			(await store.RefreshAsync(ct)).ShouldBeTrue();
+			var first = (await Replica().Acquire(ct)).ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<Assignment>();
+			var retry = (await Replica().Acquire(ct)).ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<Assignment>();
+			retry.Attempt.ShouldBe(first.Attempt);
+			(await repo.GetAsync(run.Id, ct))!.Status.ShouldBe(RunStatus.Queued);
+			retry.Job.Verify(key, run.Id, "test", "issuer", "operator", DateTimeOffset.UtcNow).Playbook.ShouldBe(run.Playbook);
+			var start = new Progress(run.Id, first.Attempt, 0, Start: true);
+			(await Replica().Report(start, ct)).Started.ShouldBeTrue();
+			(await Replica().Report(start, ct)).Started.ShouldBeFalse();
+			var chunk = new Progress(run.Id, first.Attempt, 0, "out", Rest: ["put"]);
+			(await Replica().Report(chunk, ct)).Next.ShouldBe(2);
+			(await Replica().Report(chunk, ct)).Next.ShouldBe(2);
+			(await repo.GetAsync(run.Id, ct))!.Status.ShouldBe(RunStatus.Running);
+			var line = new string('x', 1024);
+			for (int offset = 0; offset < 2000; offset += 64)
+			{
+				int count = Math.Min(64, 2000 - offset);
+				var batch = new Progress(run.Id, first.Attempt, offset + 2, line, Rest: Enumerable.Repeat(line, count - 1).ToList());
+				(await Replica().Report(batch, ct)).Next.ShouldBe(offset + 2 + count);
+				(await Replica().Report(batch, ct)).Next.ShouldBe(offset + 2 + count);
+			}
+			var final = new Progress(run.Id, first.Attempt, 2002, ExitCode: 0);
+			(await Replica().Report(final, ct)).Finished.ShouldBeTrue();
+			(await Replica().Report(final, ct)).Finished.ShouldBeTrue();
+			string.Concat((await repo.GetAsync(run.Id, ct))!.Output).ShouldBe("output" + new string('x', 2000 * 1024));
+			(await repo.ListAsync(0, 10, ct)).Single().Status.ShouldBe(RunStatus.Succeeded);
+
+			var restored = new Run { Playbook = run.Playbook, RequestedBy = "user", Options = new() };
+			await signer.AuthorizeAsync(restored, user, ct);
+			await repo.InsertAsync(restored, ct);
+			var resumed = (await store.AcquireAsync(ct)).Item1!;
+			(await Replica().Report(start with { Id = restored.Id, Attempt = resumed.Attempt }, ct)).Started.ShouldBeTrue();
+			await Replica().Report(chunk with { Id = restored.Id, Attempt = resumed.Attempt }, ct);
+			(await Replica().Report(start with { Id = restored.Id, Attempt = resumed.Attempt }, ct)).Started.ShouldBeFalse();
+			(await store.IsStaleAsync(DateTime.UtcNow.AddMinutes(-10), ct)).ShouldBeFalse();
+			await store.Runs.UpdateOneAsync(r => r.Id == restored.Id, Builders<Run>.Update.Set(r => r.LastContact, DateTime.UtcNow.AddMinutes(-1)), cancellationToken: ct);
+			(await store.IsStaleAsync(DateTime.UtcNow.AddMinutes(-10), ct)).ShouldBeTrue();
+			(await Replica().Report(new(restored.Id, resumed.Attempt, 0, Abort: true), ct)).Finished.ShouldBeTrue();
+			var interrupted = (await repo.GetAsync(restored.Id, ct))!;
+			interrupted.Status.ShouldBe(RunStatus.Interrupted);
+			interrupted.Output.ShouldBe(["output"]);
+			interrupted.Active.ShouldBeFalse();
+
+			var canceled = new Run { Playbook = run.Playbook, RequestedBy = "user", Options = new() };
+			await signer.AuthorizeAsync(canceled, user, ct);
+			await repo.InsertAsync(canceled, ct);
+			var reserved = (await Replica().Acquire(ct)).ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<Assignment>();
+			(await repo.CancelQueuedAsync(canceled.Id, DateTime.UtcNow, ct)).ShouldBeTrue();
+			(await Replica().Report(new Progress(canceled.Id, reserved.Attempt, 0), ct)).Finished.ShouldBeTrue();
+			(await repo.GetAsync(canceled.Id, ct))!.Status.ShouldBe(RunStatus.Canceled);
+			var old = new Run { Playbook = run.Playbook, RequestedBy = "old", Options = new(), CreatedAt = DateTime.UtcNow.AddDays(-1) };
+			await database.GetCollection<Run>("runs").InsertOneAsync(old, cancellationToken: ct);
+			(await repo.ListAsync(3, 1, ct)).Single().Id.ShouldBe(old.Id);
+			await store.RejectRevisionAsync(null, ct);
+			(await store.GetStatusAsync(ct)).IsDegraded.ShouldBeTrue();
+			var denied = await Should.ThrowAsync<AnsibleUi.Abstractions.Exceptions.HttpException>(() => signer.AuthorizeAsync(run, user, ct));
+			denied.StatusCode.ShouldBe(409);
+		}
+		finally { File.Delete(path); }
+	}
+
+	[Fact]
+	public async Task Pending_revision_keeps_the_publication_and_relays_one_proof()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var store = new RunnerStore(mongo.Client.GetDatabase($"approval-{Guid.NewGuid():N}"), new Events());
+		var pending = new PendingRevision("new", "content", "challenge", DateTime.UtcNow.AddMinutes(10), "ansible.example.org", ["credential"]);
+		var proof = new RevisionProof("challenge", "credential", "client", "authenticator", "signature");
+
+		await store.RejectRevisionAsync(pending, ct);
+		(await Should.ThrowAsync<AnsibleUi.Abstractions.Exceptions.HttpException>(() => store.GetSnapshotAsync(ct))).StatusCode.ShouldBe(503);
+
+		await store.PublishAsync(new(new("old", [], new([], [])), []), ct);
+		(await store.GetPendingRevisionAsync(ct)).ShouldBeNull();
+		await store.SynchronizeAsync(ct);
+		await store.RejectRevisionAsync(pending, ct);
+		(await store.RefreshAsync(ct)).ShouldBeFalse();
+		(await store.GetSnapshotAsync(ct)).Revision.ShouldBe("old");
+		var read = (await store.GetPendingRevisionAsync(ct))!;
+		read.Content.ShouldBe("content");
+		read.CredentialIds.ShouldBe(["credential"]);
+		var status = await store.GetStatusAsync(ct);
+		(status.Revision, status.PendingRevision, status.IsApproving).ShouldBe(("old", "new", false));
+
+		(await Should.ThrowAsync<AnsibleUi.Abstractions.Exceptions.HttpException>(
+			() => store.SubmitProofAsync(proof with { Challenge = "other" }, ct))).StatusCode.ShouldBe(409);
+		(await store.HasProofAsync(ct)).ShouldBeFalse();
+		(await store.SubmitProofAsync(proof, ct)).IsApproving.ShouldBeTrue();
+		// The worker repeating or renewing its request must not lose the proof.
+		await store.RejectRevisionAsync(pending with { Challenge = "renewed" }, ct);
+		(await store.HasProofAsync(ct)).ShouldBeTrue();
+		(await store.TakeProofAsync(ct)).ShouldBe(proof);
+		(await store.TakeProofAsync(ct)).ShouldBeNull();
+		// The worker never received it: the operator must be able to sign again.
+		await store.RejectRevisionAsync(pending, ct);
+		(await store.GetStatusAsync(ct)).IsApproving.ShouldBeFalse();
+
+		await store.RejectRevisionAsync(pending with { Challenge = "next", Error = "refused" }, ct);
+		(await store.GetStatusAsync(ct)).IsApproving.ShouldBeFalse();
+		(await store.GetPendingRevisionAsync(ct))!.Error.ShouldBe("refused");
+		await store.RejectRevisionAsync(pending with { Challenge = "expired", Expires = DateTime.UtcNow.AddSeconds(-1) }, ct);
+		await Should.ThrowAsync<AnsibleUi.Abstractions.Exceptions.HttpException>(() => store.SubmitProofAsync(proof with { Challenge = "expired" }, ct));
+	}
+
+	private sealed class Events : IRealtimeNotifier
+	{
+		public Task RunOutputAsync(Guid id, string chunk, int sequence = -1, int count = 1) => Task.CompletedTask;
+		public Task RunChangedAsync(Run run) => Task.CompletedTask;
+		public Task RepositoryChangedAsync(RepositoryStatus status) => Task.CompletedTask;
+		public Task RepositoryStatusChangedAsync(RepositoryStatus status) => Task.CompletedTask;
+	}
+}

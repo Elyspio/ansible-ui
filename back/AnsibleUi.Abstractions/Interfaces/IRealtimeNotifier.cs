@@ -6,7 +6,7 @@ namespace AnsibleUi.Abstractions.Interfaces;
 public interface IRealtimeNotifier
 {
 	/// <summary>New output chunk for a run — sent to clients watching that run.</summary>
-	Task RunOutputAsync(Guid runId, string chunk);
+	Task RunOutputAsync(Guid runId, string chunk, int sequence = -1, int count = 1);
 
 	/// <summary>Status transition (Queued→Running→terminal) — broadcast, so lists refresh everywhere.</summary>
 	Task RunChangedAsync(Run run);
@@ -16,7 +16,4 @@ public interface IRealtimeNotifier
 
 	/// <summary>Repository synchronization or Run activity changed.</summary>
 	Task RepositoryStatusChangedAsync(RepositoryStatus status);
-
-	/// <summary>A Brouillon was created, edited, pushed, rebased or closed — broadcast.</summary>
-	Task DraftChangedAsync(Draft draft);
 }

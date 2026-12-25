@@ -1,8 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { http } from "./client";
-import { qk } from "./queries";
-import { validateDraftInventory } from "./draftFiles";
-import type { Draft, RepositoryStatus, Run } from "./types";
+import { passkeyError, signApproval } from "@/core/webauthn/passkey";
+import { fetchPendingRevision, qk } from "./queries";
+import type { RepositoryStatus, RevisionReview, Run } from "./types";
 
 export interface SubmitRunRequest {
 	playbook: string;
@@ -34,7 +34,13 @@ export function useCancelRun() {
 export function useRepeatRun() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (id: string) => (await http.post<Run>(`/api/runs/${id}/repeat`)).data,
+		mutationFn: async (run: Run) =>
+			(
+				await http.post<Run>(`/api/runs/${run.id}/repeat`, {
+					playbook: run.playbook,
+					...run.options,
+				})
+			).data,
 		onSuccess: (run) => {
 			qc.setQueryData(qk.run(run.id), run);
 			void qc.invalidateQueries({ queryKey: qk.runs });
@@ -56,100 +62,27 @@ export function useSynchronizeRepository() {
 	});
 }
 
-export function useCreateDraft() {
+/** Approves the changes the operator reviewed, never others. */
+export function useApproveRevision() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (title: string) =>
-			(await http.post<Draft>("/api/drafts", { title })).data,
-		onSuccess: () => void qc.invalidateQueries({ queryKey: qk.drafts, exact: true }),
-	});
-}
-
-export interface WriteDraftFileRequest {
-	path: string;
-	content: string;
-	/** Hash of the version the edit started from; null creates the file. */
-	expectedHash: string | null;
-}
-
-/** Autosave and file creation. Callers own the buffer; this only refreshes the change list. */
-export function useWriteDraftFile(draftId: string) {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: async (request: WriteDraftFileRequest) =>
-			(await http.put<{ hash: string }>(`/api/drafts/${draftId}/file`, request)).data,
-		onSuccess: (_, request) => {
-			// Exact: the open file query must not refetch over the buffer being edited.
-			void qc.invalidateQueries({ queryKey: qk.draft(draftId), exact: true });
-			if (request.expectedHash === null)
-				void qc.invalidateQueries({ queryKey: qk.draftFiles(draftId) });
+		mutationFn: async (reviewed: RevisionReview) => {
+			// The Rebond renews its challenge regularly: sign the current one.
+			const pending = await qc.fetchQuery({
+				queryKey: qk.pendingRevision,
+				queryFn: fetchPendingRevision,
+				staleTime: 0,
+			});
+			let proof;
+			try {
+				proof = await signApproval(reviewed, pending);
+			} catch (error) {
+				throw passkeyError(error);
+			}
+			return (await http.post<RepositoryStatus>("/api/repository/approve", proof)).data;
 		},
-	});
-}
-
-function useDraftFilesMutation<T>(draftId: string, mutationFn: (request: T) => Promise<unknown>) {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn,
-		onSuccess: () => {
-			void qc.invalidateQueries({ queryKey: qk.draft(draftId), exact: true });
-			void qc.invalidateQueries({ queryKey: qk.draftFiles(draftId) });
-		},
-	});
-}
-
-export function useDeleteDraftFile(draftId: string) {
-	return useDraftFilesMutation(draftId, async (path: string) =>
-		http.delete(`/api/drafts/${draftId}/file`, { params: { path } }),
-	);
-}
-
-export function useRenameDraftFile(draftId: string) {
-	return useDraftFilesMutation(draftId, async (request: { path: string; newPath: string }) =>
-		http.post(`/api/drafts/${draftId}/file/rename`, request),
-	);
-}
-
-function useDraftAction<T>(
-	draftId: string,
-	action: string,
-	toBody: (request: T) => unknown,
-	rewritesFiles = false,
-) {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: async (request: T) =>
-			(await http.post<Draft>(`/api/drafts/${draftId}/${action}`, toBody(request))).data,
-		onSuccess: () => {
-			void qc.invalidateQueries({ queryKey: qk.drafts, exact: true });
-			// A rebase rewrites files: refresh everything under this Brouillon, open files included.
-			void qc.invalidateQueries({ queryKey: qk.draft(draftId), exact: !rewritesFiles });
-		},
-	});
-}
-
-export function useCommitDraft(draftId: string) {
-	return useDraftAction(draftId, "commit", (message: string) => ({ message }));
-}
-
-export function useRebaseDraft(draftId: string) {
-	return useDraftAction(draftId, "rebase", () => undefined, true);
-}
-
-export function useAbandonDraft(draftId: string) {
-	return useDraftAction(draftId, "abandon", () => undefined);
-}
-
-export function useSquashDraft(draftId: string) {
-	return useDraftAction(draftId, "squash", (expectedRevision: string) => ({ expectedRevision }));
-}
-
-export function useSubmitDraftRun(draftId: string) {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: async (request: SubmitRunRequest) =>
-			(await http.post<Run>(`/api/drafts/${draftId}/runs`, request)).data,
-		onSuccess: () => void qc.invalidateQueries({ queryKey: qk.runs }),
+		onSuccess: (status) => qc.setQueryData(qk.repository, status),
+		onError: () => void qc.invalidateQueries({ queryKey: qk.pendingRevision }),
 	});
 }
 
@@ -161,20 +94,4 @@ export function errorMessage(error: unknown): string {
 			return String((data as { error: unknown }).error);
 	}
 	return error instanceof Error ? error.message : String(error);
-}
-
-/** True for the optimistic-concurrency refusal of a write whose base changed. */
-export function isConflict(error: unknown): boolean {
-	return (
-		typeof error === "object" &&
-		error !== null &&
-		(error as { response?: { status?: number } }).response?.status === 409
-	);
-}
-
-/** Runs ansible-inventory in the Brouillon worktree, saved edits included. */
-export function useValidateDraftInventory(draftId: string) {
-	return useMutation({
-		mutationFn: () => validateDraftInventory(draftId),
-	});
 }

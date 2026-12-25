@@ -1,0 +1,8 @@
+host: ""
+image: ""
+pullSecret: ""
+secret: ""
+caConfigMap: ""
+active: false
+otel:
+  endpoint: ""

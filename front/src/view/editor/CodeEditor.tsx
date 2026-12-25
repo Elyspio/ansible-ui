@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { DiffEditor, Editor } from "@monaco-editor/react";
+import { Editor } from "@monaco-editor/react";
 import { Box, CircularProgress } from "@mui/material";
 import { fontMono, monoVariation, terminal } from "@/config/theme";
 import { languageFor } from "./languages";
@@ -34,13 +34,12 @@ const loading = (
 
 /**
  * Monaco on the terminal surface. `modelPath` keys the model (and the YAML schema match),
- * so it must be unique per Brouillon or revision.
+ * so it must be unique per revision.
  */
 export function CodeEditor({
 	modelPath,
 	filePath,
 	value,
-	original,
 	readOnly,
 	onChange,
 	onCursor,
@@ -48,8 +47,6 @@ export function CodeEditor({
 	modelPath: string;
 	filePath: string;
 	value: string;
-	/** When set, renders a side-by-side diff of `original` against `value` (read-only). */
-	original?: string;
 	readOnly?: boolean;
 	onChange?: (value: string) => void;
 	/** Caret moves in the editable editor: 1-based line and column, 0-based offset. */
@@ -63,51 +60,24 @@ export function CodeEditor({
 	});
 	return (
 		<Box sx={{ height: "100%", bgcolor: terminal.background }}>
-			{original !== undefined ? (
-				<DiffEditor
-					theme={editorTheme}
-					language={language}
-					original={original}
-					modified={value}
-					originalModelPath={`${modelPath}?original`}
-					modifiedModelPath={`${modelPath}?modified`}
-					loading={loading}
-					keepCurrentOriginalModel
-					keepCurrentModifiedModel
-					onMount={(editor) => {
-						const models = editor.getModel();
-						// The React wrapper disposes models before the diff widget. Defer model
-						// disposal until the widget has detached them, including on view switches.
-						editor.onDidDispose(() =>
-							queueMicrotask(() => {
-								for (const model of [models?.original, models?.modified])
-									if (model && !model.isDisposed() && !model.isAttachedToEditor())
-										model.dispose();
-							}),
-						);
-					}}
-					options={{ ...options, readOnly: true, renderSideBySide: true }}
-				/>
-			) : (
-				<Editor
-					theme={editorTheme}
-					path={modelPath}
-					language={language}
-					value={value}
-					loading={loading}
-					options={{ ...options, readOnly }}
-					onChange={(next) => onChange?.(next ?? "")}
-					onMount={(editor) => {
-						editor.onDidChangeCursorPosition(({ position }) =>
-							cursorRef.current?.({
-								line: position.lineNumber,
-								column: position.column,
-								offset: editor.getModel()?.getOffsetAt(position) ?? 0,
-							}),
-						);
-					}}
-				/>
-			)}
+			<Editor
+				theme={editorTheme}
+				path={modelPath}
+				language={language}
+				value={value}
+				loading={loading}
+				options={{ ...options, readOnly }}
+				onChange={(next) => onChange?.(next ?? "")}
+				onMount={(editor) => {
+					editor.onDidChangeCursorPosition(({ position }) =>
+						cursorRef.current?.({
+							line: position.lineNumber,
+							column: position.column,
+							offset: editor.getModel()?.getOffsetAt(position) ?? 0,
+						}),
+					);
+				}}
+			/>
 		</Box>
 	);
 }

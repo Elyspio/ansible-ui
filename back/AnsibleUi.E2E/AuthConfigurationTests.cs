@@ -1,3 +1,4 @@
+using AnsibleUi.Web.Runner;
 using AnsibleUi.Web.Auth;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -46,6 +47,18 @@ public sealed class AuthConfigurationTests
 
 		await host.StartAsync(ct);
 		await host.StopAsync(ct);
+	}
+
+	[Fact]
+	public void Invalid_runner_hash_and_missing_key_fail_validation()
+	{
+		var builder = Host.CreateApplicationBuilder();
+		builder.Configuration["Runner:TokenSha256"] = new string('z', 64);
+		builder.Services.AddAnsibleUiRunnerApi(builder.Configuration);
+		using var services = builder.Services.BuildServiceProvider();
+		var error = Should.Throw<OptionsValidationException>(() => services.GetRequiredService<IOptions<RunnerOptions>>().Value);
+		error.Message.ShouldContain("TokenSha256");
+		error.Message.ShouldContain("SigningKeyPath");
 	}
 
 	private static IHost CreateHost(IEnumerable<KeyValuePair<string, string?>> settings)
