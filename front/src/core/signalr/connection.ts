@@ -12,6 +12,27 @@ import { getAccessToken } from "@/core/api/client";
 let connection: HubConnection | null = null;
 let starting: Promise<void> | null = null;
 
+// Events sent while disconnected are lost: subscribers reload their data after each recovery.
+const recoveredListeners = new Set<() => void>();
+let interrupted = false;
+
+/** Runs `listener` whenever the hub works again after an interruption. Returns the unsubscribe function. */
+export function onRecovered(listener: () => void): () => void {
+	recoveredListeners.add(listener);
+	return () => recoveredListeners.delete(listener);
+}
+
+/** Nobody listens after a sign-out or a refused access: retrying would only repeat the same failure. */
+const hasSubscribers = () => recoveredListeners.size > 0 || watchedRuns.size > 0;
+
+/** Never gives up while the page needs events. At most 10 s, spread so that the clients of a dead replica do not return together. */
+export function retryDelay(previousAttempts: number): number {
+	if (previousAttempts === 0) return 0;
+	return Math.min(1000 * 2 ** previousAttempts, 10_000) * (0.5 + Math.random() / 2);
+}
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 // `watchedRuns` is the *desired* group membership; `joined` mirrors the server's actual
 // state. All group RPCs run through `chain` so watch/unwatch for the same run apply in
 // call order — this makes StrictMode's mount→cleanup→mount double-invoke (WatchRun,
@@ -31,10 +52,23 @@ export function getRunsHub(): HubConnection {
 				skipNegotiation: true,
 				transport: HttpTransportType.WebSockets,
 			})
-			.withAutomaticReconnect()
+			.withAutomaticReconnect({
+				nextRetryDelayInMilliseconds: ({ previousRetryCount }) =>
+					hasSubscribers() ? retryDelay(previousRetryCount) : null,
+			})
 			.configureLogging(LogLevel.Warning)
 			.build();
-		connection.onreconnected(() => syncWatches());
+		connection.onreconnecting(() => {
+			interrupted = true;
+		});
+		connection.onreconnected(() => onConnected());
+		// The server can forbid the automatic reconnect, for example when Redis refuses a new client.
+		connection.onclose(() => {
+			interrupted = true;
+			void wait(5000).then(() => {
+				if (hasSubscribers()) return ensureStarted();
+			});
+		});
 	}
 	return connection;
 }
@@ -66,17 +100,37 @@ async function syncWatches(): Promise<void> {
 	await Promise.all([...watchedRuns].map((runId) => reconcile(runId)));
 }
 
-/** Resolves once the connection is truly Connected; safe to call repeatedly. */
+async function onConnected(): Promise<void> {
+	await syncWatches();
+	// Dropped again while joining: the next connection reloads, not this one.
+	if (!interrupted || getRunsHub().state !== HubConnectionState.Connected) return;
+	interrupted = false;
+	for (const listener of recoveredListeners) listener();
+}
+
+/** The automatic reconnect only covers a connection that was established once. */
+async function startUntilConnected(hub: HubConnection): Promise<void> {
+	for (let attempt = 1; ; attempt++) {
+		try {
+			await hub.start();
+			break;
+		} catch {
+			interrupted = true;
+			await wait(retryDelay(attempt));
+			if (!hasSubscribers()) return;
+		}
+	}
+	await onConnected();
+}
+
+/** Resolves once the connection is truly Connected, or nobody needs it any more; safe to call repeatedly. */
 export async function ensureStarted(): Promise<HubConnection> {
 	const hub = getRunsHub();
 
 	if (hub.state === HubConnectionState.Disconnected) {
-		starting ??= hub
-			.start()
-			.then(() => syncWatches())
-			.finally(() => {
-				starting = null;
-			});
+		starting ??= startUntilConnected(hub).finally(() => {
+			starting = null;
+		});
 	}
 	if (starting) {
 		await starting;
@@ -86,7 +140,8 @@ export async function ensureStarted(): Promise<HubConnection> {
 	// Connecting / Reconnecting with no start promise to await (e.g. automatic
 	// reconnect in flight): wait until the state settles before returning.
 	while (hub.state !== HubConnectionState.Connected) {
-		if (hub.state === HubConnectionState.Disconnected) return ensureStarted();
+		if (hub.state === HubConnectionState.Disconnected)
+			return hasSubscribers() ? ensureStarted() : hub;
 		await new Promise((resolve) => setTimeout(resolve, 50));
 	}
 	return hub;

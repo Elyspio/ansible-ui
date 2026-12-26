@@ -9,7 +9,8 @@ using Microsoft.AspNetCore.Mvc.Filters;
 namespace AnsibleUi.Web.Runner;
 
 [ApiController, Route("api/runner")]
-public sealed class RunnerController(IRunnerQueue store, RunnerDelivery delivery, RunnerCredentials credentials) : Controller
+public sealed class RunnerController(IRunnerQueue store, RunnerDelivery delivery, RunnerCredentials credentials,
+	IHostApplicationLifetime lifetime) : Controller
 {
 	public override void OnActionExecuting(ActionExecutingContext context)
 	{
@@ -43,7 +44,8 @@ public sealed class RunnerController(IRunnerQueue store, RunnerDelivery delivery
 	[HttpPost("acquire")]
 	public async Task<IActionResult> Acquire(CancellationToken ct)
 	{
-		for (int i = 0; i < 20; i++)
+		// A stopping instance hands the worker over to another one instead of holding its shutdown.
+		for (int i = 0; i < 20 && !lifetime.ApplicationStopping.IsCancellationRequested; i++)
 		{
 			if (await store.HasProofAsync(ct))
 			{

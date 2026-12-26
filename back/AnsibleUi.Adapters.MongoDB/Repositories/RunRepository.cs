@@ -10,9 +10,17 @@ public sealed class RunRepository(IMongoDatabase database) : IRunRepository
 	internal const string CollectionName = "runner_runs_v2";
 	private readonly IMongoCollection<Run> _runs = database.GetCollection<Run>(CollectionName);
 
-	public Task InsertAsync(Run run, CancellationToken ct = default)
+	public async Task<bool> InsertAsync(Run run, CancellationToken ct = default)
 	{
-		return _runs.InsertOneAsync(run, cancellationToken: ct);
+		try
+		{
+			await _runs.InsertOneAsync(run, cancellationToken: ct);
+			return true;
+		}
+		catch (MongoWriteException e) when (e.WriteError.Category == ServerErrorCategory.DuplicateKey)
+		{
+			return false;
+		}
 	}
 
 	public async Task<Run?> GetAsync(Guid id, CancellationToken ct = default)

@@ -92,7 +92,7 @@ public sealed class RunnerTests
 		using var job = new CancellationTokenSource();
 		var id = Guid.NewGuid();
 		journal.Begin(id, Guid.NewGuid()).ShouldBeTrue();
-		var delivery = new ProgressDelivery(journal, _ => Task.FromResult(new Receipt(cancel, true, 0)));
+		var delivery = new ProgressDelivery(journal, _ => Task.FromResult(new Receipt(cancel, true, 0)), TimeProvider.System);
 		await delivery.FlushAsync(job, TestContext.Current.CancellationToken);
 		job.IsCancellationRequested.ShouldBeTrue();
 		journal.Append(id, 0, "last line");
@@ -101,6 +101,56 @@ public sealed class RunnerTests
 		await delivery.FlushAsync(null, TestContext.Current.CancellationToken);
 		journal.Next(0).ShouldBeNull();
 		journal.Begin(id, Guid.NewGuid()).ShouldBeFalse();
+	}
+
+	[Fact]
+	public async Task Start_is_repeated_when_an_api_replica_dies_but_not_after_a_refusal_or_expiry()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		using var journal = new Journal(":memory:");
+		var answers = new Queue<Func<Receipt>>([
+			() => throw new HttpRequestException("Connection refused"),
+			() => throw new HttpRequestException("Bad gateway", null, System.Net.HttpStatusCode.BadGateway),
+			() => new Receipt(false, false, 0, Started: true),
+			() => throw new HttpRequestException("Unauthorized", null, System.Net.HttpStatusCode.Unauthorized),
+			() => throw new HttpRequestException("Connection refused")
+		]);
+		var delivery = new ProgressDelivery(journal, item =>
+		{
+			item.Start.ShouldBeTrue();
+			return Task.FromResult(answers.Dequeue()());
+		}, TimeProvider.System);
+		var validations = 0;
+		Task<Receipt> StartAsync(int minutes) => delivery.StartAsync(Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow.AddMinutes(minutes), () =>
+		{
+			validations++;
+			return Task.CompletedTask;
+		}, ct);
+
+		(await StartAsync(1)).Started.ShouldBeTrue();
+		answers.Count.ShouldBe(2);
+		validations.ShouldBe(2);
+		await Should.ThrowAsync<HttpRequestException>(() => StartAsync(1));
+		await Should.ThrowAsync<HttpRequestException>(() => StartAsync(-1));
+		answers.ShouldBeEmpty();
+	}
+
+	[Fact]
+	public async Task Start_is_not_repeated_when_upstream_moved_during_the_outage()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		using var journal = new Journal(":memory:");
+		var requests = 0;
+		var delivery = new ProgressDelivery(journal, _ =>
+		{
+			requests++;
+			throw new HttpRequestException("Connection refused");
+		}, TimeProvider.System);
+
+		await Should.ThrowAsync<InvalidDataException>(() => delivery.StartAsync(Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow.AddMinutes(1),
+			() => throw new InvalidDataException("Stale revision or approval"), ct));
+
+		requests.ShouldBe(1);
 	}
 
 	private sealed class Clock : TimeProvider

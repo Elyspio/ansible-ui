@@ -1,6 +1,7 @@
 using AnsibleUi.Abstractions.Interfaces;
 using AnsibleUi.Abstractions.Models;
 using AnsibleUi.Adapters.MongoDB.Coordination;
+using AnsibleUi.Adapters.MongoDB.Injections;
 using AnsibleUi.Adapters.MongoDB.Mongo;
 using AnsibleUi.Adapters.MongoDB.Repositories;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -135,6 +136,17 @@ public sealed class MongoCoordinationTests(MongoCoordinationTests.MongoFixture m
 		read.Playbooks.ShouldBe(snapshot.Playbooks);
 		read.Inventory.Groups.Single().Hosts.ShouldBe(["web-1"]);
 		read.Inventory.Hosts.Single().Uptime.ShouldBe(TimeSpan.FromHours(3));
+	}
+
+	[Theory]
+	[InlineData("mongodb://db/app", 10, 10)]
+	[InlineData("mongodb://db/app?retryWrites=true&socketTimeoutMS=3000", 3, 10)]
+	[InlineData("mongodb://db/app?connectTimeoutMS=2000&sockettimeoutms=0", 0, 2)]
+	public void Mongo_calls_are_bounded_unless_the_connection_string_decides(string connection, int socket, int connect)
+	{
+		var settings = DbModule.CreateSettings(connection);
+		settings.SocketTimeout.ShouldBe(TimeSpan.FromSeconds(socket));
+		settings.ConnectTimeout.ShouldBe(TimeSpan.FromSeconds(connect));
 	}
 
 	[Fact]

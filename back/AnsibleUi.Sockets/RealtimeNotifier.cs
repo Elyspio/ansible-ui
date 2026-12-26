@@ -8,18 +8,18 @@ namespace AnsibleUi.Sockets;
 
 /// <summary>
 ///     Best effort: REST stays the source of truth, so a failed broadcast (Redis backplane unreachable)
-///     is logged and never fails the Run or the synchronization that triggered it.
+///     is logged and never fails nor delays the Run or the synchronization that triggered it.
 /// </summary>
 public sealed class RealtimeNotifier(IHubContext<RunHub> hub, ILogger<RealtimeNotifier> logger) : IRealtimeNotifier
 {
 	public Task RunOutputAsync(Guid runId, string chunk, int sequence = -1, int count = 1)
 	{
-		return SendAsync("runOutput", hub.Clients.Group(RunHub.GroupName(runId)), runId, chunk, sequence, count);
+		return Broadcast("runOutput", hub.Clients.Group(RunHub.GroupName(runId)), runId, chunk, sequence, count);
 	}
 
 	public Task RunChangedAsync(Run run)
 	{
-		return SendAsync("runChanged", hub.Clients.All, new
+		return Broadcast("runChanged", hub.Clients.All, new
 		{
 			id = run.Id,
 			playbook = run.Playbook,
@@ -38,13 +38,21 @@ public sealed class RealtimeNotifier(IHubContext<RunHub> hub, ILogger<RealtimeNo
 
 	public Task RepositoryChangedAsync(RepositoryStatus status)
 	{
-		return SendAsync("repositoryChanged", hub.Clients.All, status);
+		return Broadcast("repositoryChanged", hub.Clients.All, status);
 	}
 
 	public Task RepositoryStatusChangedAsync(RepositoryStatus status)
 	{
-		return SendAsync("repositoryStatusChanged", hub.Clients.All, status);
+		return Broadcast("repositoryStatusChanged", hub.Clients.All, status);
 	}
+
+	/// <summary>Callers do not wait: an unreachable Redis holds each message for several seconds.</summary>
+	private Task Broadcast(string method, IClientProxy clients, params object?[] args)
+	{
+		_ = SendAsync(method, clients, args);
+		return Task.CompletedTask;
+	}
+
 	private async Task SendAsync(string method, IClientProxy clients, params object?[] args)
 	{
 		try

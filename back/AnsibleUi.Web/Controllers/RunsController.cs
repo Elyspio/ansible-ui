@@ -18,9 +18,15 @@ public sealed class RunsController(IRunRepository repository, RunLauncher launch
 		if (string.IsNullOrWhiteSpace(request.Playbook))
 			return BadRequest(new { error = "Playbook is required" });
 
-		var run = await launcher.SubmitAsync(request.Playbook,
-			new RunOptions { Limit = request.Limit, Check = request.Check, Diff = request.Diff }, UserClaims.Name(User), ct, job => signer.AuthorizeAsync(job, User, ct));
+		return await SubmitAsync(request.Playbook, new RunOptions { Limit = request.Limit, Check = request.Check, Diff = request.Diff }, request.Id, ct);
+	}
 
+	private async Task<IActionResult> SubmitAsync(string playbook, RunOptions options, Guid? id, CancellationToken ct)
+	{
+		if (id == Guid.Empty) return BadRequest(new { error = "Invalid run id" });
+		var run = await launcher.SubmitAsync(
+			new Run { Id = id ?? Guid.CreateVersion7(), Playbook = playbook, Options = options, RequestedBy = UserClaims.Name(User) },
+			UserClaims.Subject(User), ct, job => signer.AuthorizeAsync(job, User, ct));
 		return CreatedAtAction(nameof(Get), new { id = run.Id }, run);
 	}
 
@@ -55,9 +61,9 @@ public sealed class RunsController(IRunRepository repository, RunLauncher launch
 		if (expected.Playbook != original.Playbook || expected.Limit != original.Options.Limit ||
 		    expected.Check != original.Options.Check || expected.Diff != original.Options.Diff)
 			return Conflict(new { error = "Run settings changed. Reload before repeating." });
-		var run = await launcher.SubmitAsync(original.Playbook, original.Options, UserClaims.Name(User), ct, job => signer.AuthorizeAsync(job, User, ct));
-		return CreatedAtAction(nameof(Get), new { id = run.Id }, run);
+		return await SubmitAsync(original.Playbook, original.Options, expected.Id, ct);
 	}
 
-	public sealed record SubmitRunRequest(string Playbook, string? Limit, bool Check, bool Diff);
+	/// <param name="Id">One per submission intent, kept when the browser retries. Absent from older frontends.</param>
+	public sealed record SubmitRunRequest(string Playbook, string? Limit, bool Check, bool Diff, Guid? Id = null);
 }

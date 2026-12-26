@@ -8,6 +8,8 @@ using AnsibleUi.Adapters.MongoDB.Repositories;
 using AnsibleUi.Web.Runner;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Hosting.Internal;
+using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Driver;
 
 namespace AnsibleUi.E2E;
@@ -43,7 +45,8 @@ public sealed class RunnerDeliveryTests(MongoCoordinationTests.MongoFixture mong
 			forbidden.StatusCode.ShouldBe(403);
 			await signer.AuthorizeAsync(run, user, ct);
 			await repo.InsertAsync(run, ct);
-			RunnerController Replica() => new(new RunnerStore(database, events), new RunnerDelivery(store, events), credentials)
+			var lifetime = new ApplicationLifetime(NullLogger<ApplicationLifetime>.Instance);
+			RunnerController Replica() => new(new RunnerStore(database, events), new RunnerDelivery(store, events), credentials, lifetime)
 			{
 				ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
 			};
@@ -105,8 +108,31 @@ public sealed class RunnerDeliveryTests(MongoCoordinationTests.MongoFixture mong
 			(await store.GetStatusAsync(ct)).IsDegraded.ShouldBeTrue();
 			var denied = await Should.ThrowAsync<AnsibleUi.Abstractions.Exceptions.HttpException>(() => signer.AuthorizeAsync(run, user, ct));
 			denied.StatusCode.ShouldBe(409);
+
+			// The worker polls without pause: a stopping replica must not wait for the end of the long poll.
+			var polling = Replica().Acquire(ct);
+			lifetime.StopApplication();
+			(await polling.WaitAsync(TimeSpan.FromSeconds(5), ct)).ShouldBeOfType<NoContentResult>();
 		}
 		finally { File.Delete(path); }
+	}
+
+	[Fact]
+	public async Task Concurrent_replicas_reserve_a_single_run()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var database = mongo.Client.GetDatabase($"reserve-{Guid.NewGuid():N}");
+		var replicas = Enumerable.Range(0, 8).Select(_ => new RunnerStore(database, new Events())).ToList();
+		await Task.WhenAll(replicas.Select(r => r.EnsureIndexAsync(ct)));
+		await replicas[0].Runs.InsertManyAsync(Enumerable.Range(0, 8).Select(_ => new Run
+		{
+			Playbook = "playbooks/ping.yml", RequestedBy = "user", Options = new(), Authorization = new([1], [2])
+		}), cancellationToken: ct);
+
+		var results = await Task.WhenAll(replicas.Select(r => r.AcquireAsync(ct)));
+
+		results.Where(r => r.Item1 is not null).Select(r => r.Item1!.Attempt).Distinct().Count().ShouldBe(1);
+		(await replicas[0].Runs.CountDocumentsAsync(r => r.Active, cancellationToken: ct)).ShouldBe(1);
 	}
 
 	[Fact]

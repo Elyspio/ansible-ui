@@ -19,7 +19,7 @@ public sealed class KeycloakE2ETests
 	public async Task UserCanSignInWithLocalKeycloakAndReadRunHistory()
 	{
 		var ct = TestContext.Current.CancellationToken;
-		var appHost = await DistributedApplicationTestingBuilder.CreateAsync<Projects.AnsibleUi_AppHost>(["--E2E=true"], ct);
+		var appHost = await DistributedApplicationTestingBuilder.CreateAsync<Projects.AnsibleUi_AppHost>(["--E2E=true", "--ApiReplicas=2"], ct);
 		await using var app = await appHost.BuildAsync(ct);
 		await app.StartAsync(ct);
 

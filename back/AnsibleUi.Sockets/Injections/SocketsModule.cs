@@ -15,7 +15,16 @@ public static class SocketsModule
 		// serviceName=<master> and Sentinel endpoints follows Sentinel failovers. Without one, single replica.
 		var redis = config.GetConnectionString("Redis");
 		if (!string.IsNullOrWhiteSpace(redis))
-			signalR.AddStackExchangeRedis(redis, options => options.Configuration.ChannelPrefix = RedisChannel.Literal("ansible-ui"));
+			signalR.AddStackExchangeRedis(redis, options =>
+			{
+				options.Configuration.ChannelPrefix = RedisChannel.Literal("ansible-ui");
+				// Detect in seconds a Redis that vanished without closing its connections.
+				options.Configuration.KeepAlive = 5;
+				options.Configuration.AsyncTimeout = 2000;
+				// SignalR subscribes once, on its first connection. Given one that is not established yet, the
+				// instance would send but never receive; a failed connection is tried again by the next message.
+				options.Configuration.AbortOnConnectFail = true;
+			});
 		services.AddSingleton<IRealtimeNotifier, RealtimeNotifier>();
 		return services;
 	}
