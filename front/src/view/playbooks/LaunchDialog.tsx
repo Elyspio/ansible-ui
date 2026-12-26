@@ -12,6 +12,7 @@ import {
 import { useSnackbar } from "notistack";
 import { useRuns } from "@/core/api/queries";
 import { useSubmitRun } from "@/core/api/mutations";
+import { createSubmission } from "@/core/api/submission";
 import type { Playbook } from "@/core/api/types";
 import { mono } from "@/config/theme";
 import { defaultRunOptions, RunOptionsFields, toRunRequest } from "./RunOptionsFields";
@@ -28,17 +29,19 @@ export function LaunchDialog({
 	const runs = useRuns();
 	const submit = useSubmitRun();
 	const [options, setOptions] = useState(defaultRunOptions);
+	const [submission] = useState(createSubmission);
 
 	const busy = runs.data?.some((r) => r.status === "Running" || r.status === "Queued") ?? false;
 
 	const close = () => {
+		submission.finish();
 		setOptions(defaultRunOptions);
 		onClose();
 	};
 
 	const launch = () => {
 		if (!playbook) return;
-		submit.mutate(toRunRequest(playbook.path, options), {
+		submit.mutate(submission.identify(toRunRequest(playbook.path, options)), {
 			onSuccess: (run) => {
 				close();
 				void navigate(`/runs/${run.id}`);

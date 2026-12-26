@@ -79,7 +79,9 @@ pnpm test:e2e
 - Persist the Run ID in SQLite before starting. Never replay a consumed ID. Sequence numbers count fragments. Retry batches from the server cursor, parse recap on completion and keep consumed IDs after acknowledgement. Abort reconciles an abandoned attempt even when sequence numbers diverge.
 - Losing the API leaves Ansible executing locally. Stopping the worker interrupts the Run. Never clear a reservation on a timer alone. Follow the recovery procedure in deploy/runner/README.md.
 - Redis connects API replicas. SignalR runChanged, runOutput, repositoryChanged and repositoryStatusChanged are best effort. Recover missing output over REST. A broadcast never delays a request: an unreachable Redis holds each message for seconds.
-- A stopping API replica ends the long poll of the worker at once. Keep long requests aware of ApplicationStopping. The worker repeats a Start whose replica died; the atomic Start still grants execution once.
+- A stopping API replica ends the long poll of the worker at once. Keep long requests aware of ApplicationStopping. The worker repeats a Start whose replica died; the atomic Start still grants execution once, and the revision is checked again before each repetition.
+- The browser chooses the Run id and keeps it when the operator retries. RunLauncher returns the Run already queued under that id only for the same signed subject and settings. Never generate a new id for a retry.
+- Keep AbortOnConnectFail true for Redis: SignalR subscribes once, and an instance that starts during an outage would otherwise send without ever receiving.
 
 ## Frontend architecture and invariants
 
@@ -88,7 +90,7 @@ pnpm test:e2e
 - Use shared Axios client in `core/api/client.ts`. AuthProvider owns bearer token injection.
 - Keep server-state calls in TanStack Query hooks. Add query keys to centralized `qk` object and invalidate/update them from mutations and realtime handlers.
 - Keep one shared SignalR connection from `core/signalr/connection.ts`. Do not create hub connections inside components.
-- Preserve desired Run group membership and serialized Watch/Unwatch calls. This handles React StrictMode double effects and reconnects. The connection retries forever; reload data that events keep fresh through `onRecovered`.
+- Preserve desired Run group membership and serialized Watch/Unwatch calls. This handles React StrictMode double effects and reconnects. The connection retries as long as something subscribes; reload data that events keep fresh through `onRecovered`.
 - REST Run detail is authoritative persisted output; SignalR adds live chunks only.
 - `VITE_OIDC_AUTHORITY` and `VITE_OIDC_CLIENT_ID` override `window.ansibleUi.config.oauth` for Aspire development.
 - `endpoints.core` defaults to same origin. Vite proxies `/api` and `/hubs`; production API serves built SPA from `wwwroot`.

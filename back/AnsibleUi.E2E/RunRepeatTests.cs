@@ -99,7 +99,7 @@ public sealed class RunRepeatTests
 	{
 		public List<Run> Inserted { get; } = [];
 		public Task<Run?> GetAsync(Guid id, CancellationToken ct = default) => Task.FromResult(source?.Id == id ? source : null);
-		public Task InsertAsync(Run run, CancellationToken ct = default) { Inserted.Add(run); return Task.CompletedTask; }
+		public Task<bool> InsertAsync(Run run, CancellationToken ct = default) { Inserted.Add(run); return Task.FromResult(true); }
 		public Task<IReadOnlyList<Run>> ListAsync(int skip, int take, CancellationToken ct = default) => throw new NotSupportedException();
 		public Task SetStatusAsync(Guid id, RunStatus status, DateTime? startedAt = null, DateTime? finishedAt = null, int? exitCode = null, CancellationToken ct = default) => throw new NotSupportedException();
 		public Task AppendOutputAsync(Guid id, string chunk, CancellationToken ct = default) => throw new NotSupportedException();

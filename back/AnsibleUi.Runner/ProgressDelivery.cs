@@ -9,7 +9,8 @@ public sealed class ProgressDelivery(Journal journal, Func<Progress, Task<Receip
 	///     Asks for the permission to execute, again when an API replica died with the request. Repeating is safe:
 	///     the API grants a Start once, so an answer lost after the grant comes back as not started.
 	/// </summary>
-	public async Task<Receipt> StartAsync(Guid id, Guid attempt, DateTimeOffset expires, CancellationToken ct)
+	/// <param name="validate">Runs before each repetition: upstream may have moved during the outage.</param>
+	public async Task<Receipt> StartAsync(Guid id, Guid attempt, DateTimeOffset expires, Func<Task> validate, CancellationToken ct)
 	{
 		while (true)
 		{
@@ -20,6 +21,7 @@ public sealed class ProgressDelivery(Journal journal, Func<Progress, Task<Receip
 				Console.Error.WriteLine($"Start paused ({e.GetType().Name}), retrying.");
 				await Task.Delay(TimeSpan.FromSeconds(2), clock, ct);
 			}
+			await validate();
 		}
 	}
 

@@ -5,18 +5,24 @@ import { fetchPendingRevision, qk } from "./queries";
 import type { RepositoryStatus, RevisionReview, Run } from "./types";
 
 export interface SubmitRunRequest {
+	/** From createSubmission: the API queues a given id only once. */
+	id: string;
 	playbook: string;
 	limit: string | null;
 	check: boolean;
 	diff: boolean;
 }
 
+// A replica cut from the network never answers. Repeating with the same id is safe.
+const submitTimeout = { timeout: 30_000 };
+
 export function useSubmitRun() {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (request: SubmitRunRequest) =>
-			(await http.post<Run>("/api/runs", request)).data,
-		onSuccess: () => void qc.invalidateQueries({ queryKey: qk.runs }),
+			(await http.post<Run>("/api/runs", request, submitTimeout)).data,
+		// Also after an error: the Run may be queued although its answer was lost.
+		onSettled: () => void qc.invalidateQueries({ queryKey: qk.runs }),
 	});
 }
 
@@ -34,17 +40,16 @@ export function useCancelRun() {
 export function useRepeatRun() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (run: Run) =>
+		mutationFn: async ({ run, id }: { run: Run; id: string }) =>
 			(
-				await http.post<Run>(`/api/runs/${run.id}/repeat`, {
-					playbook: run.playbook,
-					...run.options,
-				})
+				await http.post<Run>(
+					`/api/runs/${run.id}/repeat`,
+					{ id, playbook: run.playbook, ...run.options },
+					submitTimeout,
+				)
 			).data,
-		onSuccess: (run) => {
-			qc.setQueryData(qk.run(run.id), run);
-			void qc.invalidateQueries({ queryKey: qk.runs });
-		},
+		onSuccess: (run) => qc.setQueryData(qk.run(run.id), run),
+		onSettled: () => void qc.invalidateQueries({ queryKey: qk.runs }),
 	});
 }
 

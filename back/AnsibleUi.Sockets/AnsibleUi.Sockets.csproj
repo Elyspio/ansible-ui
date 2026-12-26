@@ -10,6 +10,8 @@
 
 	<ItemGroup>
 		<PackageReference Include="Microsoft.AspNetCore.SignalR.StackExchangeRedis" Version="11.0.1"/>
+		<!-- SignalR alone brings 2.7.27, which does not leave a Sentinel master cut from the network. -->
+		<PackageReference Include="StackExchange.Redis" Version="2.13.26"/>
 	</ItemGroup>
 
 	<PropertyGroup>

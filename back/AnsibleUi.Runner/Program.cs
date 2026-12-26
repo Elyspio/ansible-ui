@@ -156,10 +156,14 @@ async Task ExecuteAsync(Assignment assignment)
 	try
 	{
 		var manifest = assignment.Job.Verify(publicKey, id, audience, issuer, subject, DateTimeOffset.UtcNow);
-		if (await SynchronizeAsync() != manifest.Revision || manifest.Expires <= DateTimeOffset.UtcNow)
-			throw new InvalidDataException("Stale revision or approval");
+		async Task ValidateAsync()
+		{
+			if (await SynchronizeAsync() != manifest.Revision || manifest.Expires <= DateTimeOffset.UtcNow)
+				throw new InvalidDataException("Stale revision or approval");
+		}
+		await ValidateAsync();
 		var info = Execution.Prepare(manifest, config, directory);
-		var receipt = await progress.StartAsync(id, assignment.Attempt, manifest.Expires, ct);
+		var receipt = await progress.StartAsync(id, assignment.Attempt, manifest.Expires, ValidateAsync, ct);
 		if (!receipt.Started || receipt.Finished || receipt.Cancel)
 		{
 			await SendAsync(new(id, assignment.Attempt, 0, Abort: true));

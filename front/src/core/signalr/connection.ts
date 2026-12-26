@@ -22,7 +22,10 @@ export function onRecovered(listener: () => void): () => void {
 	return () => recoveredListeners.delete(listener);
 }
 
-/** Never gives up. At most 10 s, spread so that the clients of a dead replica do not return together. */
+/** Nobody listens after a sign-out or a refused access: retrying would only repeat the same failure. */
+const hasSubscribers = () => recoveredListeners.size > 0 || watchedRuns.size > 0;
+
+/** Never gives up while the page needs events. At most 10 s, spread so that the clients of a dead replica do not return together. */
 export function retryDelay(previousAttempts: number): number {
 	if (previousAttempts === 0) return 0;
 	return Math.min(1000 * 2 ** previousAttempts, 10_000) * (0.5 + Math.random() / 2);
@@ -51,7 +54,7 @@ export function getRunsHub(): HubConnection {
 			})
 			.withAutomaticReconnect({
 				nextRetryDelayInMilliseconds: ({ previousRetryCount }) =>
-					retryDelay(previousRetryCount),
+					hasSubscribers() ? retryDelay(previousRetryCount) : null,
 			})
 			.configureLogging(LogLevel.Warning)
 			.build();
@@ -62,7 +65,9 @@ export function getRunsHub(): HubConnection {
 		// The server can forbid the automatic reconnect, for example when Redis refuses a new client.
 		connection.onclose(() => {
 			interrupted = true;
-			void wait(5000).then(ensureStarted);
+			void wait(5000).then(() => {
+				if (hasSubscribers()) return ensureStarted();
+			});
 		});
 	}
 	return connection;
@@ -97,7 +102,8 @@ async function syncWatches(): Promise<void> {
 
 async function onConnected(): Promise<void> {
 	await syncWatches();
-	if (!interrupted) return;
+	// Dropped again while joining: the next connection reloads, not this one.
+	if (!interrupted || getRunsHub().state !== HubConnectionState.Connected) return;
 	interrupted = false;
 	for (const listener of recoveredListeners) listener();
 }
@@ -111,12 +117,13 @@ async function startUntilConnected(hub: HubConnection): Promise<void> {
 		} catch {
 			interrupted = true;
 			await wait(retryDelay(attempt));
+			if (!hasSubscribers()) return;
 		}
 	}
 	await onConnected();
 }
 
-/** Resolves once the connection is truly Connected; safe to call repeatedly. */
+/** Resolves once the connection is truly Connected, or nobody needs it any more; safe to call repeatedly. */
 export async function ensureStarted(): Promise<HubConnection> {
 	const hub = getRunsHub();
 
@@ -133,7 +140,8 @@ export async function ensureStarted(): Promise<HubConnection> {
 	// Connecting / Reconnecting with no start promise to await (e.g. automatic
 	// reconnect in flight): wait until the state settles before returning.
 	while (hub.state !== HubConnectionState.Connected) {
-		if (hub.state === HubConnectionState.Disconnected) return ensureStarted();
+		if (hub.state === HubConnectionState.Disconnected)
+			return hasSubscribers() ? ensureStarted() : hub;
 		await new Promise((resolve) => setTimeout(resolve, 50));
 	}
 	return hub;

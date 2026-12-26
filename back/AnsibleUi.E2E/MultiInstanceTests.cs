@@ -65,6 +65,36 @@ public sealed class MultiInstanceTests(MultiInstanceTests.Cluster cluster) : ICl
 	}
 
 	[Fact]
+	public async Task Submission_repeated_on_the_other_instance_queues_a_single_run()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var database = $"submit-{Guid.NewGuid():N}";
+		await using var first = await cluster.StartAsync(database, ct);
+		await using var second = await cluster.StartAsync(database, ct);
+		await PublishAsync(first, ct);
+		var id = Guid.NewGuid();
+		var request = new { id, playbook = "playbooks/site.yml", check = true };
+		async Task<HttpStatusCode> SubmitToAsync(Instance api, HttpContent body)
+		{
+			using var response = await api.User.PostAsync("/api/runs", body, ct);
+			if (response.IsSuccessStatusCode) (await response.Content.ReadFromJsonAsync<Run>(Json, ct))!.Id.ShouldBe(id);
+			return response.StatusCode;
+		}
+
+		var answers = await Task.WhenAll(Enumerable.Range(0, 6).Select(i => SubmitToAsync(i % 2 == 0 ? first : second, JsonContent.Create(request))));
+		answers.ShouldAllBe(status => status == HttpStatusCode.Created);
+		first.Kill();
+		(await SubmitToAsync(second, JsonContent.Create(request))).ShouldBe(HttpStatusCode.Created);
+		// The answer does not depend on the publication, which can wait for an approval by then.
+		using (var pending = await second.Worker.PostAsync("/api/runner/unapproved", null, ct)) pending.EnsureSuccessStatusCode();
+		(await SubmitToAsync(second, JsonContent.Create(request))).ShouldBe(HttpStatusCode.Created);
+		(await SubmitToAsync(second, JsonContent.Create(new { id, playbook = "playbooks/site.yml" }))).ShouldBe(HttpStatusCode.Conflict);
+		(await SubmitToAsync(second, JsonContent.Create(new { id = Guid.Empty, playbook = "playbooks/site.yml" }))).ShouldBe(HttpStatusCode.BadRequest);
+		(await SubmitToAsync(second, JsonContent.Create(new { id = Guid.NewGuid(), playbook = "playbooks/site.yml" }))).ShouldBe(HttpStatusCode.Conflict);
+		(await second.User.GetFromJsonAsync<Run[]>("/api/runs", Json, ct))!.ShouldHaveSingleItem().Id.ShouldBe(id);
+	}
+
+	[Fact]
 	public async Task Losing_redis_only_degrades_realtime()
 	{
 		var ct = TestContext.Current.CancellationToken;
@@ -72,6 +102,7 @@ public sealed class MultiInstanceTests(MultiInstanceTests.Cluster cluster) : ICl
 		await using var api = await cluster.StartAsync(database, ct);
 		await PublishAsync(api, ct);
 		await using var browser = await Browser.ConnectAsync(api, ct);
+		Instance late;
 		await cluster.Redis.PauseAsync(ct);
 		try
 		{
@@ -85,23 +116,46 @@ public sealed class MultiInstanceTests(MultiInstanceTests.Cluster cluster) : ICl
 			(await api.User.GetAsync("/health", ct)).StatusCode.ShouldBe(HttpStatusCode.OK);
 			elapsed.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(5));
 			// An instance can also start during the outage.
-			await using var late = await cluster.StartAsync(database, ct);
+			late = await cluster.StartAsync(database, ct);
 			elapsed.Restart();
 			await SubmitAsync(late, ct);
 			elapsed.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(5));
+			// Its first browser fails to join, which must not leave the instance deaf afterwards.
+			await Record.ExceptionAsync(async () =>
+			{
+				await using var early = await Browser.ConnectAsync(late, ct);
+				await early.Hub.InvokeAsync("WatchRun", run.Id, ct);
+			});
 		}
 		finally { await cluster.Redis.UnpauseAsync(CancellationToken.None); }
 
-		// Realtime comes back by itself.
+		// Realtime comes back by itself, from one instance to the other.
+		await using var _ = late;
 		var next = await AcquireAsync(api, ct);
-		await browser.Hub.InvokeAsync("WatchRun", next.Id, ct);
-		var received = browser.NextOutputAsync(ct, TimeSpan.FromSeconds(40));
-		for (var i = 0; !received.IsCompleted; i++)
+		var recovery = Stopwatch.StartNew();
+		await using var other = await ReconnectAsync();
+		await other.Hub.InvokeAsync("WatchRun", next.Id, ct);
+		var output = other.NextOutputAsync(ct, TimeSpan.FromSeconds(40));
+		for (var i = 0; !output.IsCompleted; i++)
 		{
 			await ReportAsync(api, new(next.Id, next.Attempt, i, "back\n"), ct);
 			await Task.Delay(500, ct);
 		}
-		(await received).ShouldBe("back\n");
+		(await output).ShouldBe("back\n");
+		var submitted = await SubmitAsync(api, ct);
+		(await other.NextChangeAsync(submitted.Id, ct)).ShouldBe("Queued");
+
+		async Task<Browser> ReconnectAsync()
+		{
+			while (true)
+			{
+				try { return await Browser.ConnectAsync(late, ct); }
+				catch (Exception e) when (e is not OperationCanceledException && recovery.Elapsed < TimeSpan.FromSeconds(40))
+				{
+					await Task.Delay(500, ct);
+				}
+			}
+		}
 	}
 
 	private static async Task PublishAsync(Instance api, CancellationToken ct)
@@ -136,6 +190,7 @@ public sealed class MultiInstanceTests(MultiInstanceTests.Cluster cluster) : ICl
 	private sealed class Browser(HubConnection hub) : IAsyncDisposable
 	{
 		private readonly Channel<string> _output = Channel.CreateUnbounded<string>();
+		private readonly Channel<(Guid Id, string Status)> _changes = Channel.CreateUnbounded<(Guid, string)>();
 		public HubConnection Hub => hub;
 
 		public static async Task<Browser> ConnectAsync(Instance api, CancellationToken ct)
@@ -147,6 +202,7 @@ public sealed class MultiInstanceTests(MultiInstanceTests.Cluster cluster) : ICl
 				options.AccessTokenProvider = () => Task.FromResult(api.User.DefaultRequestHeaders.Authorization!.Parameter);
 			}).Build();
 			var browser = new Browser(hub);
+			hub.On<JsonElement>("runChanged", run => browser._changes.Writer.TryWrite((run.GetProperty("id").GetGuid(), run.GetProperty("status").GetString()!)));
 			hub.On<Guid, string, int, int>("runOutput", (_, chunk, _, _) => browser._output.Writer.TryWrite(chunk));
 			await hub.StartAsync(ct);
 			return browser;
@@ -154,6 +210,14 @@ public sealed class MultiInstanceTests(MultiInstanceTests.Cluster cluster) : ICl
 
 		public Task<string> NextOutputAsync(CancellationToken ct, TimeSpan? timeout = null) =>
 			_output.Reader.ReadAsync(ct).AsTask().WaitAsync(timeout ?? TimeSpan.FromSeconds(10), ct);
+
+		public async Task<string> NextChangeAsync(Guid run, CancellationToken ct)
+		{
+			using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+			timeout.CancelAfter(TimeSpan.FromSeconds(10));
+			while (true)
+				if (await _changes.Reader.ReadAsync(timeout.Token) is var (id, status) && id == run) return status;
+		}
 
 		public ValueTask DisposeAsync() => hub.DisposeAsync();
 	}

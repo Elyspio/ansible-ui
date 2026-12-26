@@ -4,7 +4,8 @@ namespace AnsibleUi.Abstractions.Interfaces;
 
 public interface IRunRepository
 {
-	Task InsertAsync(Run run, CancellationToken ct = default);
+	/// <summary>False when a Run with this id already exists.</summary>
+	Task<bool> InsertAsync(Run run, CancellationToken ct = default);
 
 	/// <summary>Full run, output included.</summary>
 	Task<Run?> GetAsync(Guid id, CancellationToken ct = default);
