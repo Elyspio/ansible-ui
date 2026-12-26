@@ -1,15 +1,45 @@
+{{- if and (gt (int .Values.replicaCount) 1) (empty .Values.redisConnection) }}
+{{- fail "Multiple API replicas require redisConnection" }}
+{{- end }}
+{{- if .Values.redisConnection }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Release.Name }}-redis
+type: Opaque
+data:
+  ConnectionStrings__Redis: {{ .Values.redisConnection | b64enc | quote }}
+---
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ .Release.Name }}
 spec:
-  replicas: 1
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
   selector:
     matchLabels: {app: {{ .Release.Name }}}
   template:
     metadata:
+      {{- with .Values.redisConnection }}
+      annotations:
+        checksum/redis: {{ . | sha256sum | quote }}
+      {{- end }}
       labels: {app: {{ .Release.Name }}}
     spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels: {app: {{ .Release.Name }}}
+          matchLabelKeys: [pod-template-hash]
+      tolerations:
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
       automountServiceAccountToken: false
       imagePullSecrets:
         - name: {{ required "Set pullSecret" .Values.pullSecret }}
@@ -23,6 +53,11 @@ spec:
             runAsNonRoot: true
             runAsUser: 1654
           env:
+            {{- if .Values.redisConnection }}
+            - name: ConnectionStrings__Redis
+              valueFrom:
+                secretKeyRef: {name: {{ .Release.Name }}-redis, key: ConnectionStrings__Redis}
+            {{- end }}
             - name: SSL_CERT_DIR
               value: /etc/ssl/certs:/etc/ssl/trusted-ca
             {{- with (.Values.otel).endpoint }}

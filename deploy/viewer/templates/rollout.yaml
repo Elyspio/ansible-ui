@@ -18,7 +18,7 @@ kind: Rollout
 metadata:
   name: {{ $name }}
 spec:
-  replicas: 1
+  replicas: {{ .Values.replicaCount }}
   selector:
     matchLabels:
       app: {{ $name }}
@@ -33,6 +33,17 @@ spec:
       labels:
         app: {{ $name }}
     spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels: {app: {{ .Release.Name }}}
+          matchLabelKeys: [rollouts-pod-template-hash]
+      tolerations:
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
       automountServiceAccountToken: false
       {{- with .Values.pullSecret }}
       imagePullSecrets:
