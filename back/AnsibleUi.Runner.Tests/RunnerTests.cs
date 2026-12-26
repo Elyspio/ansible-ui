@@ -92,7 +92,7 @@ public sealed class RunnerTests
 		using var job = new CancellationTokenSource();
 		var id = Guid.NewGuid();
 		journal.Begin(id, Guid.NewGuid()).ShouldBeTrue();
-		var delivery = new ProgressDelivery(journal, _ => Task.FromResult(new Receipt(cancel, true, 0)));
+		var delivery = new ProgressDelivery(journal, _ => Task.FromResult(new Receipt(cancel, true, 0)), TimeProvider.System);
 		await delivery.FlushAsync(job, TestContext.Current.CancellationToken);
 		job.IsCancellationRequested.ShouldBeTrue();
 		journal.Append(id, 0, "last line");
@@ -101,6 +101,32 @@ public sealed class RunnerTests
 		await delivery.FlushAsync(null, TestContext.Current.CancellationToken);
 		journal.Next(0).ShouldBeNull();
 		journal.Begin(id, Guid.NewGuid()).ShouldBeFalse();
+	}
+
+	[Fact]
+	public async Task Start_is_repeated_when_an_api_replica_dies_but_not_after_a_refusal_or_expiry()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		using var journal = new Journal(":memory:");
+		var answers = new Queue<Func<Receipt>>([
+			() => throw new HttpRequestException("Connection refused"),
+			() => throw new HttpRequestException("Bad gateway", null, System.Net.HttpStatusCode.BadGateway),
+			() => new Receipt(false, false, 0, Started: true),
+			() => throw new HttpRequestException("Unauthorized", null, System.Net.HttpStatusCode.Unauthorized),
+			() => throw new HttpRequestException("Connection refused")
+		]);
+		var delivery = new ProgressDelivery(journal, item =>
+		{
+			item.Start.ShouldBeTrue();
+			return Task.FromResult(answers.Dequeue()());
+		}, TimeProvider.System);
+		Task<Receipt> StartAsync(int minutes) => delivery.StartAsync(Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow.AddMinutes(minutes), ct);
+
+		(await StartAsync(1)).Started.ShouldBeTrue();
+		answers.Count.ShouldBe(2);
+		await Should.ThrowAsync<HttpRequestException>(() => StartAsync(1));
+		await Should.ThrowAsync<HttpRequestException>(() => StartAsync(-1));
+		answers.ShouldBeEmpty();
 	}
 
 	private sealed class Clock : TimeProvider

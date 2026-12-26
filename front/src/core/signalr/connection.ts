@@ -12,6 +12,24 @@ import { getAccessToken } from "@/core/api/client";
 let connection: HubConnection | null = null;
 let starting: Promise<void> | null = null;
 
+// Events sent while disconnected are lost: subscribers reload their data after each recovery.
+const recoveredListeners = new Set<() => void>();
+let interrupted = false;
+
+/** Runs `listener` whenever the hub works again after an interruption. Returns the unsubscribe function. */
+export function onRecovered(listener: () => void): () => void {
+	recoveredListeners.add(listener);
+	return () => recoveredListeners.delete(listener);
+}
+
+/** Never gives up. At most 10 s, spread so that the clients of a dead replica do not return together. */
+export function retryDelay(previousAttempts: number): number {
+	if (previousAttempts === 0) return 0;
+	return Math.min(1000 * 2 ** previousAttempts, 10_000) * (0.5 + Math.random() / 2);
+}
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 // `watchedRuns` is the *desired* group membership; `joined` mirrors the server's actual
 // state. All group RPCs run through `chain` so watch/unwatch for the same run apply in
 // call order — this makes StrictMode's mount→cleanup→mount double-invoke (WatchRun,
@@ -31,10 +49,21 @@ export function getRunsHub(): HubConnection {
 				skipNegotiation: true,
 				transport: HttpTransportType.WebSockets,
 			})
-			.withAutomaticReconnect()
+			.withAutomaticReconnect({
+				nextRetryDelayInMilliseconds: ({ previousRetryCount }) =>
+					retryDelay(previousRetryCount),
+			})
 			.configureLogging(LogLevel.Warning)
 			.build();
-		connection.onreconnected(() => syncWatches());
+		connection.onreconnecting(() => {
+			interrupted = true;
+		});
+		connection.onreconnected(() => onConnected());
+		// The server can forbid the automatic reconnect, for example when Redis refuses a new client.
+		connection.onclose(() => {
+			interrupted = true;
+			void wait(5000).then(ensureStarted);
+		});
 	}
 	return connection;
 }
@@ -66,17 +95,35 @@ async function syncWatches(): Promise<void> {
 	await Promise.all([...watchedRuns].map((runId) => reconcile(runId)));
 }
 
+async function onConnected(): Promise<void> {
+	await syncWatches();
+	if (!interrupted) return;
+	interrupted = false;
+	for (const listener of recoveredListeners) listener();
+}
+
+/** The automatic reconnect only covers a connection that was established once. */
+async function startUntilConnected(hub: HubConnection): Promise<void> {
+	for (let attempt = 1; ; attempt++) {
+		try {
+			await hub.start();
+			break;
+		} catch {
+			interrupted = true;
+			await wait(retryDelay(attempt));
+		}
+	}
+	await onConnected();
+}
+
 /** Resolves once the connection is truly Connected; safe to call repeatedly. */
 export async function ensureStarted(): Promise<HubConnection> {
 	const hub = getRunsHub();
 
 	if (hub.state === HubConnectionState.Disconnected) {
-		starting ??= hub
-			.start()
-			.then(() => syncWatches())
-			.finally(() => {
-				starting = null;
-			});
+		starting ??= startUntilConnected(hub).finally(() => {
+			starting = null;
+		});
 	}
 	if (starting) {
 		await starting;

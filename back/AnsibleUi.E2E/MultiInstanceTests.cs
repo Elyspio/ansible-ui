@@ -1,0 +1,271 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Threading.Channels;
+using AnsibleUi.Abstractions.Models;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
+using Testcontainers.MongoDb;
+using Testcontainers.Redis;
+
+namespace AnsibleUi.E2E;
+
+/// <summary>
+///     Two real API processes on the same MongoDB and Redis. The test plays the worker, which may reach
+///     either instance on each request, and a browser connected to only one of them.
+/// </summary>
+public sealed class MultiInstanceTests(MultiInstanceTests.Cluster cluster) : IClassFixture<MultiInstanceTests.Cluster>
+{
+	private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
+
+	[Fact]
+	public async Task Run_continues_on_the_other_instance_after_a_crash()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var database = $"crash-{Guid.NewGuid():N}";
+		await using var first = await cluster.StartAsync(database, ct);
+		await using var second = await cluster.StartAsync(database, ct);
+		await PublishAsync(first, ct);
+		await using var browser = await Browser.ConnectAsync(second, ct);
+		var run = await SubmitAsync(second, ct);
+		await browser.Hub.InvokeAsync("WatchRun", run.Id, ct);
+
+		// The first instance dies with the answer of a reservation, then with the answer of a progress report.
+		var lost = await AcquireAsync(first, ct);
+		var job = await AcquireAsync(second, ct);
+		job.Attempt.ShouldBe(lost.Attempt);
+		(await ReportAsync(first, new(run.Id, job.Attempt, 0, Start: true), ct)).Started.ShouldBeTrue();
+		var line = new Progress(run.Id, job.Attempt, 0, "one\n");
+		(await ReportAsync(first, line, ct)).Next.ShouldBe(1);
+		(await browser.NextOutputAsync(ct)).ShouldBe("one\n");
+		first.Kill();
+
+		(await ReportAsync(second, line, ct)).Next.ShouldBe(1);
+		(await ReportAsync(second, line with { Sequence = 1, Output = "two\n" }, ct)).Next.ShouldBe(2);
+		(await browser.NextOutputAsync(ct)).ShouldBe("two\n");
+		(await second.User.PostAsync($"/api/runs/{run.Id}/cancel", null, ct)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+		(await ReportAsync(second, new(run.Id, job.Attempt, 2), ct)).Cancel.ShouldBeTrue();
+		(await ReportAsync(second, new(run.Id, job.Attempt, 2, ExitCode: -2), ct)).Finished.ShouldBeTrue();
+		var stored = (await second.User.GetFromJsonAsync<Run>($"/api/runs/{run.Id}", Json, ct))!;
+		stored.Status.ShouldBe(RunStatus.Canceled);
+		string.Concat(stored.Output).ShouldBe("one\ntwo\n");
+
+		var next = await SubmitAsync(second, ct);
+		(await AcquireAsync(second, ct)).Id.ShouldBe(next.Id);
+	}
+
+	[Fact]
+	public async Task Losing_redis_only_degrades_realtime()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var database = $"redis-{Guid.NewGuid():N}";
+		await using var api = await cluster.StartAsync(database, ct);
+		await PublishAsync(api, ct);
+		await using var browser = await Browser.ConnectAsync(api, ct);
+		await cluster.Redis.PauseAsync(ct);
+		try
+		{
+			var elapsed = Stopwatch.StartNew();
+			var run = await SubmitAsync(api, ct);
+			var job = await AcquireAsync(api, ct);
+			(await ReportAsync(api, new(run.Id, job.Attempt, 0, Start: true), ct)).Started.ShouldBeTrue();
+			for (var i = 0; i < 3; i++)
+				(await ReportAsync(api, new(run.Id, job.Attempt, i, "line\n"), ct)).Next.ShouldBe(i + 1);
+			(await ReportAsync(api, new(run.Id, job.Attempt, 3, ExitCode: 0), ct)).Finished.ShouldBeTrue();
+			(await api.User.GetAsync("/health", ct)).StatusCode.ShouldBe(HttpStatusCode.OK);
+			elapsed.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(5));
+			// An instance can also start during the outage.
+			await using var late = await cluster.StartAsync(database, ct);
+			elapsed.Restart();
+			await SubmitAsync(late, ct);
+			elapsed.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(5));
+		}
+		finally { await cluster.Redis.UnpauseAsync(CancellationToken.None); }
+
+		// Realtime comes back by itself.
+		var next = await AcquireAsync(api, ct);
+		await browser.Hub.InvokeAsync("WatchRun", next.Id, ct);
+		var received = browser.NextOutputAsync(ct, TimeSpan.FromSeconds(40));
+		for (var i = 0; !received.IsCompleted; i++)
+		{
+			await ReportAsync(api, new(next.Id, next.Attempt, i, "back\n"), ct);
+			await Task.Delay(500, ct);
+		}
+		(await received).ShouldBe("back\n");
+	}
+
+	private static async Task PublishAsync(Instance api, CancellationToken ct)
+	{
+		var publication = new Publication(new("revision", [Playbook.FromPath("playbooks/site.yml")], new([], [])), []);
+		using var response = await api.Worker.PostAsJsonAsync("/api/runner/publish", publication, ct);
+		response.EnsureSuccessStatusCode();
+	}
+
+	private static async Task<Run> SubmitAsync(Instance api, CancellationToken ct)
+	{
+		using var response = await api.User.PostAsJsonAsync("/api/runs", new { playbook = "playbooks/site.yml" }, ct);
+		response.StatusCode.ShouldBe(HttpStatusCode.Created);
+		return (await response.Content.ReadFromJsonAsync<Run>(Json, ct))!;
+	}
+
+	private static async Task<Assignment> AcquireAsync(Instance api, CancellationToken ct)
+	{
+		using var response = await api.Worker.PostAsync("/api/runner/acquire", null, ct);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		return (await response.Content.ReadFromJsonAsync<Assignment>(ct))!;
+	}
+
+	private static async Task<Receipt> ReportAsync(Instance api, Progress progress, CancellationToken ct)
+	{
+		using var response = await api.Worker.PostAsJsonAsync("/api/runner/progress", progress, ct);
+		response.EnsureSuccessStatusCode();
+		return (await response.Content.ReadFromJsonAsync<Receipt>(ct))!;
+	}
+
+	/// <summary>One WebSocket without negotiation, like the SPA.</summary>
+	private sealed class Browser(HubConnection hub) : IAsyncDisposable
+	{
+		private readonly Channel<string> _output = Channel.CreateUnbounded<string>();
+		public HubConnection Hub => hub;
+
+		public static async Task<Browser> ConnectAsync(Instance api, CancellationToken ct)
+		{
+			var hub = new HubConnectionBuilder().WithUrl(new Uri(api.User.BaseAddress!, "/hubs/runs"), options =>
+			{
+				options.SkipNegotiation = true;
+				options.Transports = HttpTransportType.WebSockets;
+				options.AccessTokenProvider = () => Task.FromResult(api.User.DefaultRequestHeaders.Authorization!.Parameter);
+			}).Build();
+			var browser = new Browser(hub);
+			hub.On<Guid, string, int, int>("runOutput", (_, chunk, _, _) => browser._output.Writer.TryWrite(chunk));
+			await hub.StartAsync(ct);
+			return browser;
+		}
+
+		public Task<string> NextOutputAsync(CancellationToken ct, TimeSpan? timeout = null) =>
+			_output.Reader.ReadAsync(ct).AsTask().WaitAsync(timeout ?? TimeSpan.FromSeconds(10), ct);
+
+		public ValueTask DisposeAsync() => hub.DisposeAsync();
+	}
+
+	public sealed class Instance(Process process, HttpClient user, HttpClient worker) : IAsyncDisposable
+	{
+		public HttpClient User => user;
+		public HttpClient Worker => worker;
+
+		/// <summary>No shutdown code runs, as in a power cut.</summary>
+		public void Kill()
+		{
+			process.Kill(true);
+			process.WaitForExit();
+		}
+
+		public ValueTask DisposeAsync()
+		{
+			if (!process.HasExited) Kill();
+			process.Dispose();
+			user.Dispose();
+			worker.Dispose();
+			return ValueTask.CompletedTask;
+		}
+	}
+
+	/// <summary>MongoDB, Redis, a token issuer and the credentials every instance shares.</summary>
+	public sealed class Cluster : IAsyncLifetime
+	{
+		private const string Audience = "ansible-ui";
+		private const string Token = "0123456789abcdef0123456789abcdef";
+		private readonly MongoDbContainer _mongo = new MongoDbBuilder("mongo:8.0").Build();
+		private readonly RsaSecurityKey _issuerKey = new(RSA.Create(2048)) { KeyId = "test" };
+		private readonly string _signingKey = Path.GetTempFileName();
+		private WebApplication _issuer = null!;
+		private string _redisConnection = "";
+		public RedisContainer Redis { get; } = new RedisBuilder("redis:8.2").Build();
+
+		public async ValueTask InitializeAsync()
+		{
+			using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+			await File.WriteAllTextAsync(_signingKey, key.ExportPkcs8PrivateKeyPem());
+			var builder = WebApplication.CreateSlimBuilder();
+			_issuer = builder.Build();
+			_issuer.Urls.Add("http://127.0.0.1:0");
+			_issuer.MapGet("/.well-known/openid-configuration", () => Results.Json(new { issuer = _issuer.Urls.Single(), jwks_uri = _issuer.Urls.Single() + "/keys" }));
+			var parameters = _issuerKey.Rsa.ExportParameters(false);
+			_issuer.MapGet("/keys", () => Results.Json(new
+			{
+				keys = new[] { new { kty = "RSA", use = "sig", kid = "test", alg = "RS256", n = Base64UrlEncoder.Encode(parameters.Modulus), e = Base64UrlEncoder.Encode(parameters.Exponent) } }
+			}));
+			await Task.WhenAll(_mongo.StartAsync(), Redis.StartAsync(), _issuer.StartAsync());
+			// Not readable while the container is paused.
+			_redisConnection = Redis.GetConnectionString();
+		}
+
+		public async Task<Instance> StartAsync(string database, CancellationToken ct)
+		{
+			var url = $"http://127.0.0.1:{FreePort()}";
+			var info = new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "AnsibleUi.Web.dll")])
+			{
+				WorkingDirectory = AppContext.BaseDirectory, UseShellExecute = false,
+				Environment =
+				{
+					["ASPNETCORE_URLS"] = url, ["ASPNETCORE_ENVIRONMENT"] = "Production", ["Logging__LogLevel__Default"] = "Warning",
+					["ConnectionStrings__MongoDB"] = _mongo.GetConnectionString(), ["Mongo__Database"] = database,
+					["ConnectionStrings__Redis"] = _redisConnection,
+					["Auth__Authority"] = _issuer.Urls.Single(), ["Auth__Audience"] = Audience,
+					["Runner__Subject"] = "operator", ["Runner__Audience"] = "test", ["Runner__SigningKeyPath"] = _signingKey,
+					["Runner__TokenSha256"] = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Token)))
+				}
+			};
+			var user = new HttpClient { BaseAddress = new Uri(url) };
+			user.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+			{
+				Issuer = _issuer.Urls.Single(), Audience = Audience, Expires = DateTime.UtcNow.AddMinutes(10),
+				Claims = new Dictionary<string, object> { ["sub"] = "operator", ["name"] = "Operator" },
+				SigningCredentials = new SigningCredentials(_issuerKey, SecurityAlgorithms.RsaSha256)
+			}));
+			var worker = new HttpClient { BaseAddress = new Uri(url) };
+			worker.DefaultRequestHeaders.Add("X-Runner-Token", Token);
+			var process = Process.Start(info)!;
+			var instance = new Instance(process, user, worker);
+			var deadline = Stopwatch.StartNew();
+			while (true)
+			{
+				try
+				{
+					using var response = await user.GetAsync("/health", ct);
+					if (response.IsSuccessStatusCode) return instance;
+				}
+				catch (HttpRequestException) when (!process.HasExited && deadline.Elapsed < TimeSpan.FromSeconds(30))
+				{
+					await Task.Delay(100, ct);
+				}
+			}
+		}
+
+		private static int FreePort()
+		{
+			using var listener = new TcpListener(IPAddress.Loopback, 0);
+			listener.Start();
+			return ((IPEndPoint)listener.LocalEndpoint).Port;
+		}
+
+		public async ValueTask DisposeAsync()
+		{
+			await _issuer.DisposeAsync();
+			await _mongo.DisposeAsync();
+			await Redis.DisposeAsync();
+			_issuerKey.Rsa.Dispose();
+			File.Delete(_signingKey);
+		}
+	}
+}

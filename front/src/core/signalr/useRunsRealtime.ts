@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { qk } from "@/core/api/queries";
 import type { Run } from "@/core/api/types";
-import { ensureStarted, getRunsHub } from "./connection";
+import { ensureStarted, getRunsHub, onRecovered } from "./connection";
 
 /**
  * App-level subscription: every run status transition (Queued→Running→terminal) is broadcast
@@ -19,10 +19,13 @@ export function useRunsRealtime(): void {
 		};
 
 		hub.on("runChanged", onRunChanged);
-		void ensureStarted().catch(() => {
-			/* automatic reconnect takes over */
-		});
+		// Also covers the detail of every run, whose key starts with qk.runs.
+		const stopRecovery = onRecovered(() => void qc.invalidateQueries({ queryKey: qk.runs }));
+		void ensureStarted();
 
-		return () => hub.off("runChanged", onRunChanged);
+		return () => {
+			stopRecovery();
+			hub.off("runChanged", onRunChanged);
+		};
 	}, [qc]);
 }
