@@ -1,3 +1,5 @@
+replicaCount: 1
+redisConnection: ""
 host: ""
 image: ""
 pullSecret: ""
