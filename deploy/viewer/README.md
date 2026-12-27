@@ -21,28 +21,17 @@ helm install ansible-ui-front deploy/viewer -n apps --server-side=false --set "h
 kubectl wait -n apps rollout/ansible-ui-front --for=jsonpath='{.status.phase}'=Healthy --timeout=3m
 ```
 
-For each candidate, use client-side Helm updates to preserve the controller's
-Service selectors. Use a unique tag and verify each command succeeds.
+## Update
 
-```powershell
-$env:VITE_APP_VERSION = git rev-parse --short HEAD
-$green = "${registry}:$env:VITE_APP_VERSION"
-pnpm --dir front build
-docker build --build-context www=front/dist -t $green deploy/static
-docker push $green
-helm upgrade ansible-ui-front deploy/viewer -n apps --server-side=false --reuse-values --set "front.tag=$env:VITE_APP_VERSION"
-kubectl get rollout ansible-ui-front -n apps
-```
+Argo CD then owns the release: never run Helm on it again. For each candidate,
+publish an image with a new tag, set `front.tag` in the release file and merge.
 
 Wait for Paused. Visit HTTPS path `/__preview` in a separate browser profile.
 The host-only cookie selects the preview across tabs for two hours.
 Visit `/__active` to clear it. Check the entry bundle, login, and API responses.
 
-Only after approval, run `kubectl argo rollouts promote ansible-ui-front -n apps`.
-Wait for Healthy. On first promotion enable the active route with
-`helm upgrade ansible-ui-front deploy/viewer -n apps --server-side=false --reuse-values --set serveActive=true`.
-For a rejected preview use `kubectl argo rollouts abort ansible-ui-front -n apps`
-and upgrade to the stable image. Setting serveActive=false restores the original
+Only after approval, run `kubectl argo rollouts promote ansible-ui-front -n apps`
+and wait for Healthy. On first promotion, set `serveActive: true` in the values
+file. For a rejected preview, run `kubectl argo rollouts abort ansible-ui-front -n apps`
+and restore the previous tag. Setting `serveActive: false` restores the original
 SPA ingress. Keep the underlying application compatible with the SPA.
-
-With Argo CD, change the tag in the release file instead of running Helm.

@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -15,8 +14,6 @@ using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
-using Testcontainers.MongoDb;
-using Testcontainers.Redis;
 
 namespace AnsibleUi.E2E;
 
@@ -249,12 +246,11 @@ public sealed class MultiInstanceTests(MultiInstanceTests.Cluster cluster) : ICl
 	{
 		private const string Audience = "ansible-ui";
 		private const string Token = "0123456789abcdef0123456789abcdef"; // test value, gitleaks:allow
-		private readonly MongoDbContainer _mongo = new MongoDbBuilder("mongo:8.0").Build();
+		private readonly TestMongo _mongo = new();
 		private readonly RsaSecurityKey _issuerKey = new(RSA.Create(2048)) { KeyId = "test" };
 		private readonly string _signingKey = Path.GetTempFileName();
 		private WebApplication _issuer = null!;
-		private string _redisConnection = "";
-		public RedisContainer Redis { get; } = new RedisBuilder("redis:8.2").Build();
+		public TestRedis Redis { get; } = new();
 
 		public async ValueTask InitializeAsync()
 		{
@@ -270,21 +266,19 @@ public sealed class MultiInstanceTests(MultiInstanceTests.Cluster cluster) : ICl
 				keys = new[] { new { kty = "RSA", use = "sig", kid = "test", alg = "RS256", n = Base64UrlEncoder.Encode(parameters.Modulus), e = Base64UrlEncoder.Encode(parameters.Exponent) } }
 			}));
 			await Task.WhenAll(_mongo.StartAsync(), Redis.StartAsync(), _issuer.StartAsync());
-			// Not readable while the container is paused.
-			_redisConnection = Redis.GetConnectionString();
 		}
 
 		public async Task<Instance> StartAsync(string database, CancellationToken ct)
 		{
-			var url = $"http://127.0.0.1:{FreePort()}";
+			var url = $"http://127.0.0.1:{LocalServer.FreePort()}";
 			var info = new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "AnsibleUi.Web.dll")])
 			{
 				WorkingDirectory = AppContext.BaseDirectory, UseShellExecute = false,
 				Environment =
 				{
 					["ASPNETCORE_URLS"] = url, ["ASPNETCORE_ENVIRONMENT"] = "Production", ["Logging__LogLevel__Default"] = "Warning",
-					["ConnectionStrings__MongoDB"] = _mongo.GetConnectionString(), ["Mongo__Database"] = database,
-					["ConnectionStrings__Redis"] = _redisConnection,
+					["ConnectionStrings__MongoDB"] = _mongo.ConnectionString, ["Mongo__Database"] = database,
+					["ConnectionStrings__Redis"] = Redis.ConnectionString,
 					["Auth__Authority"] = _issuer.Urls.Single(), ["Auth__Audience"] = Audience,
 					["Runner__Subject"] = "operator", ["Runner__Audience"] = "test", ["Runner__SigningKeyPath"] = _signingKey,
 					["Runner__TokenSha256"] = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Token)))
@@ -314,13 +308,6 @@ public sealed class MultiInstanceTests(MultiInstanceTests.Cluster cluster) : ICl
 					await Task.Delay(100, ct);
 				}
 			}
-		}
-
-		private static int FreePort()
-		{
-			using var listener = new TcpListener(IPAddress.Loopback, 0);
-			listener.Start();
-			return ((IPEndPoint)listener.LocalEndpoint).Port;
 		}
 
 		public async ValueTask DisposeAsync()

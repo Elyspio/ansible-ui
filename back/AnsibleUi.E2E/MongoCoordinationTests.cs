@@ -7,7 +7,6 @@ using AnsibleUi.Adapters.MongoDB.Repositories;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using MongoDB.Driver;
-using Testcontainers.MongoDb;
 
 namespace AnsibleUi.E2E;
 
@@ -18,17 +17,17 @@ public sealed class MongoCoordinationTests(MongoCoordinationTests.MongoFixture m
 
 	public sealed class MongoFixture : IAsyncLifetime
 	{
-		private readonly MongoDbContainer _container = new MongoDbBuilder("mongo:8.0").Build();
+		private readonly TestMongo _mongo = new();
 		public MongoClient Client { get; private set; } = null!;
 
 		public async ValueTask InitializeAsync()
 		{
-			await _container.StartAsync();
+			await _mongo.StartAsync();
 			MongoMappings.Register();
-			Client = new MongoClient(_container.GetConnectionString());
+			Client = new MongoClient(_mongo.ConnectionString);
 		}
 
-		public async ValueTask DisposeAsync() => await _container.DisposeAsync();
+		public async ValueTask DisposeAsync() => await _mongo.DisposeAsync();
 	}
 
 	[Fact]

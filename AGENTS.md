@@ -45,7 +45,7 @@ dotnet test --project back/AnsibleUi.Runner.Tests/AnsibleUi.Runner.Tests.csproj
 dotnet test --project back/AnsibleUi.Adapters.Tests/AnsibleUi.Adapters.Tests.csproj
 ```
 
-`AnsibleUi.E2E` is included in `AnsibleUi.slnx`. It needs Docker and Playwright Chromium:
+`AnsibleUi.E2E` is included in `AnsibleUi.slnx`. It needs Docker and Playwright Chromium. The CI runs it without `KeycloakE2ETests`, with `E2E_LOCAL_SERVERS=true`: the tests then start `mongod` and `redis-server` instead of containers.
 
 ```bash
 dotnet build back/AnsibleUi.E2E/AnsibleUi.E2E.csproj
