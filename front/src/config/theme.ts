@@ -61,6 +61,7 @@ export const terminal = {
 	background: "#120f0c",
 	text: "#e2d8ca",
 	muted: "#786b5b",
+	error: "#f0635f",
 	border: "#2a241d",
 	fontFamily: fontMono,
 	fontVariationSettings: monoVariation,

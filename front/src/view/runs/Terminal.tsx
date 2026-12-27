@@ -7,7 +7,16 @@ import { AnsiText } from "./AnsiText";
  * Always-dark log pane. Sticks to the bottom while streaming, but stops following
  * as soon as the user scrolls up to read something.
  */
-export function Terminal({ text, follow = true }: { text: string; follow?: boolean }) {
+export function Terminal({
+	text,
+	follow = true,
+	embedded = false,
+}: {
+	text: string;
+	follow?: boolean;
+	/** Fills a panel that already draws the frame. */
+	embedded?: boolean;
+}) {
 	const boxRef = useRef<HTMLDivElement>(null);
 	const pinnedRef = useRef(true);
 
@@ -26,12 +35,12 @@ export function Terminal({ text, follow = true }: { text: string; follow?: boole
 			}}
 			sx={{
 				flex: 1,
-				minHeight: 240,
+				minHeight: embedded ? 0 : 240,
 				overflow: "auto",
 				bgcolor: terminal.background,
 				color: terminal.text,
-				border: `1px solid ${terminal.border}`,
-				borderRadius: 2,
+				border: embedded ? 0 : `1px solid ${terminal.border}`,
+				borderRadius: embedded ? 0 : 2,
 				px: 2.5,
 				py: 2,
 				fontFamily: terminal.fontFamily,
