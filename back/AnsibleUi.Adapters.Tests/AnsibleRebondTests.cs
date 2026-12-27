@@ -28,7 +28,7 @@ public sealed class AnsibleRebondTests
 	public async Task Inventory_host_facts_expose_allowlisted_values_only()
 	{
 		var commands = new FakeCommands("""
-			web-1 | SUCCESS => {"ansible_facts":{"ansible_os_family":"Debian","ansible_distribution":"Debian","ansible_default_ipv4":{"address":"10.0.0.1"},"ansible_uptime_seconds":3600,"secret":"never"}}
+			web-1 | SUCCESS => {"ansible_facts":{"ansible_os_family":"Debian","ansible_distribution":"Debian","ansible_default_ipv4":{"address":"192.0.2.1"},"ansible_uptime_seconds":3600,"secret":"never"}}
 			web-2 | UNREACHABLE! => {"changed":false,"unreachable":true}
 			web-3 | FAILED! => {"failed":true,"msg":"Python interpreter missing"}
 			""");
@@ -39,7 +39,7 @@ public sealed class AnsibleRebondTests
 		facts.Count.ShouldBe(3);
 		facts[0].ShouldSatisfyAllConditions(
 			fact => fact.Status.ShouldBe("reachable"),
-			fact => fact.Ip.ShouldBe("10.0.0.1"),
+			fact => fact.Ip.ShouldBe("192.0.2.1"),
 			fact => fact.Uptime.ShouldBe(TimeSpan.FromHours(1)));
 		facts[1].Status.ShouldBe("unreachable");
 		facts[2].ShouldSatisfyAllConditions(

@@ -248,7 +248,7 @@ public sealed class MultiInstanceTests(MultiInstanceTests.Cluster cluster) : ICl
 	public sealed class Cluster : IAsyncLifetime
 	{
 		private const string Audience = "ansible-ui";
-		private const string Token = "0123456789abcdef0123456789abcdef";
+		private const string Token = "0123456789abcdef0123456789abcdef"; // test value, gitleaks:allow
 		private readonly MongoDbContainer _mongo = new MongoDbBuilder("mongo:8.0").Build();
 		private readonly RsaSecurityKey _issuerKey = new(RSA.Create(2048)) { KeyId = "test" };
 		private readonly string _signingKey = Path.GetTempFileName();

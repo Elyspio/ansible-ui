@@ -20,7 +20,7 @@ Ansible UI lets one Keycloak operator launch signed Runs from a read-only Git pu
 - `AnsibleUi.Sockets` broadcasts status and sequenced output over SignalR.
 - `AnsibleUi.Runner` owns SQLite, policy checks and execution. Only the worker uses Adapters.Git and Adapters.Ansible.
 - `AnsibleUi.AppHost` orchestrates development. ServiceDefaults provides shared hosting configuration.
-- `front/` contains the React SPA. `deploy/build/` builds the API and SPA. `deploy/runner/` holds provisioning instructions, the systemd unit and isolated Linux test.
+- `front/` contains the React SPA. `deploy/build/` builds the API and SPA locally; `deploy/ci/` builds the published images. `deploy/runner/` holds provisioning instructions, the systemd unit and isolated Linux test.
 
 ## Development commands
 
@@ -137,4 +137,4 @@ Do not require a real Rebond, Git forge, managed host, or SSH key in unit tests.
 
 `deploy/build/dockerfile` builds frontend with Node 26 and pnpm 12.5.1, publishes API with .NET 11, copies SPA into `wwwroot`, and runs one container on port 4000.
 
-`deploy/build/build.ps1` builds, pushes to an external registry, and deploys an external Helm chart from a machine-specific path. Run it only when user explicitly asks to publish/deploy. Supply the mounted API signing key and runner configuration separately. Never commit development trust files.
+The private Forgejo repository is the source: open pull requests there. Its CI publishes the images and a filtered copy on GitHub. Production follows `deploy/environments/prod/release.json` through Argo CD, as described in `deploy/README.md`; these files are absent from the public copy. Change the release file or promote a Rollout only when user explicitly asks to deploy. Never run Helm against the production releases. A new file outside `back/` and `front/src/` is published only if `.forgejo/sync/export.mjs` lists it. Supply the mounted API signing key and runner configuration separately. Never commit development trust files.

@@ -126,7 +126,7 @@ public sealed class MongoCoordinationTests(MongoCoordinationTests.MongoFixture m
 			[new Playbook("playbooks/site.yml", "site", "base")],
 			new Inventory(
 				[new InventoryGroup("web", ["web-1"], [])],
-				[new InventoryHost("web-1", "10.0.0.1", "Debian", "Debian", ["web"], "reachable", null, TimeSpan.FromHours(3), DateTimeOffset.UtcNow)]));
+				[new InventoryHost("web-1", "192.0.2.1", "Debian", "Debian", ["web"], "reachable", null, TimeSpan.FromHours(3), DateTimeOffset.UtcNow)]));
 
 		await new RepositoryStateStore(_database).SaveSnapshotAsync(snapshot, ct);
 		var reader = new RepositoryStateStore(_database);

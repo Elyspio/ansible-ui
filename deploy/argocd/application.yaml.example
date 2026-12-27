@@ -1,0 +1,45 @@
+# Example: one application, two charts (API and blue-green SPA). Provide your own values and release files.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ansible-ui
+  namespace: argocd
+spec:
+  project: apps
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: apps
+  sources:
+    - repoURL: ssh://git@git.example.org/team/ansible-ui.git
+      targetRevision: main
+      path: deploy/runner/api
+      helm:
+        releaseName: ansible-ui-api
+        valueFiles:
+          - ../../environments/prod/api.yaml
+          - ../../environments/prod/release.json
+    - repoURL: ssh://git@git.example.org/team/ansible-ui.git
+      targetRevision: main
+      path: deploy/viewer
+      helm:
+        releaseName: ansible-ui-front
+        valueFiles:
+          - ../environments/prod/front.yaml
+          - ../environments/prod/release.json
+  # Argo Rollouts owns these two selectors while revisions coexist.
+  ignoreDifferences:
+    - group: ""
+      kind: Service
+      name: ansible-ui-front-active
+      jsonPointers: [/spec/selector/rollouts-pod-template-hash]
+    - group: ""
+      kind: Service
+      name: ansible-ui-front-preview
+      jsonPointers: [/spec/selector/rollouts-pod-template-hash]
+  syncPolicy:
+    automated:
+      enabled: true
+      prune: false
+      selfHeal: false
+    syncOptions:
+      - RespectIgnoreDifferences=true

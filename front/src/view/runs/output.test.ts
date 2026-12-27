@@ -165,6 +165,6 @@ it.each([
 	[["db.prod.lan", "web.prod.lan"], ".prod.lan"],
 	[["prod.lan", "web.prod.lan"], ".lan"],
 	[["db.lan", "localhost"], ""],
-	[["10.0.0.1", "10.1.0.1"], ""],
+	[["192.0.2.1", "198.51.100.1"], ""],
 	[["db.lan"], ""],
 ])("finds the domain shared by %j", (hosts, domain) => expect(sharedDomain(hosts)).toBe(domain));

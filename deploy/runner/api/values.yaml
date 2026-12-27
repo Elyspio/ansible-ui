@@ -1,9 +1,13 @@
 replicaCount: 1
-redisConnection: ""
 host: ""
-image: ""
+# Image without tag. The tag is api.tag, kept in the release file of the environment.
+repository: ""
+api:
+  tag: ""
 pullSecret: ""
 secret: ""
+# Existing Secret with the key ConnectionStrings__Redis. Required with more than one replica.
+redisSecret: ""
 caConfigMap: ""
 active: false
 otel:

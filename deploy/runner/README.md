@@ -37,7 +37,7 @@ All human endpoints and SignalR require the configured operator, including inven
 
 ## Blue/green API cutover
 
-Deploy the candidate API with the Helm chart in `deploy/runner/api` alongside the legacy API. Use a distinct release name, the same host as the SPA, and a dedicated Secret containing `appsettings.docker.json`, `conf.js` and `sign.pem`. Set Runner__SigningKeyPath in the JSON as Runner.SigningKeyPath with value `/run/runner/sign.pem`. Do not copy SSH or Forge credentials. Set image, pullSecret, secret and caConfigMap. Keep one replica unless a Redis backplane is configured.
+Deploy the candidate API with the Helm chart in `deploy/runner/api` alongside the legacy API. Use a distinct release name, the same host as the SPA, and a dedicated Secret containing `appsettings.docker.json`, `conf.js` and `sign.pem`. Set Runner__SigningKeyPath in the JSON as Runner.SigningKeyPath with value `/run/runner/sign.pem`. Do not copy SSH or Forge credentials. Set repository, api.tag, pullSecret, secret and caConfigMap. Keep one replica unless redisSecret names an existing Secret with the key ConnectionStrings__Redis. Restart the API after changing that Secret.
 
 Set `otel.endpoint` to the collector's OTLP gRPC URL to export API telemetry under service name `ansible-ui`. Leave it empty to omit both telemetry environment variables. Verify with a recent API request. Health probes are excluded from tracing.
 

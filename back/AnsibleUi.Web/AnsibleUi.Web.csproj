@@ -27,4 +27,12 @@
 	  </Content>
 	</ItemGroup>
 
+	<!-- Image published by the CI (dotnet publish /t:PublishContainer), same settings as deploy/build/dockerfile. -->
+	<ItemGroup>
+		<ContainerPort Include="4000" Type="tcp"/>
+		<ContainerEnvironmentVariable Include="ASPNETCORE_URLS" Value="http://+:4000"/>
+		<ContainerEnvironmentVariable Include="ASPNETCORE_ENVIRONMENT" Value="Production"/>
+		<ContainerEnvironmentVariable Include="TZ" Value="Europe/Paris"/>
+	</ItemGroup>
+
 </Project>

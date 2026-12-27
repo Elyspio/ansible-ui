@@ -1,5 +1,5 @@
 # Pass the compiled SPA as the named BuildKit context "www".
-FROM nginx:stable-alpine
+FROM nginx:stable
 ARG WEB_ROOT=/
 COPY --from=www ${WEB_ROOT} /srv/ui/
 COPY nginx.conf /etc/nginx/nginx.conf

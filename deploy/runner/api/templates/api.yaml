@@ -1,15 +1,5 @@
-{{- if and (gt (int .Values.replicaCount) 1) (empty .Values.redisConnection) }}
-{{- fail "Multiple API replicas require redisConnection" }}
-{{- end }}
-{{- if .Values.redisConnection }}
-apiVersion: v1
-kind: Secret
-metadata:
-  name: {{ .Release.Name }}-redis
-type: Opaque
-data:
-  ConnectionStrings__Redis: {{ .Values.redisConnection | b64enc | quote }}
----
+{{- if and (gt (int .Values.replicaCount) 1) (empty .Values.redisSecret) }}
+{{- fail "Multiple API replicas require redisSecret" }}
 {{- end }}
 apiVersion: apps/v1
 kind: Deployment
@@ -23,10 +13,6 @@ spec:
     matchLabels: {app: {{ .Release.Name }}}
   template:
     metadata:
-      {{- with .Values.redisConnection }}
-      annotations:
-        checksum/redis: {{ . | sha256sum | quote }}
-      {{- end }}
       labels: {app: {{ .Release.Name }}}
     spec:
       topologySpreadConstraints:
@@ -45,7 +31,7 @@ spec:
         - name: {{ required "Set pullSecret" .Values.pullSecret }}
       containers:
         - name: api
-          image: {{ required "Set image" .Values.image | quote }}
+          image: "{{ required "Set repository" .Values.repository }}:{{ required "Set api.tag" .Values.api.tag }}"
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -53,10 +39,10 @@ spec:
             runAsNonRoot: true
             runAsUser: 1654
           env:
-            {{- if .Values.redisConnection }}
+            {{- with .Values.redisSecret }}
             - name: ConnectionStrings__Redis
               valueFrom:
-                secretKeyRef: {name: {{ .Release.Name }}-redis, key: ConnectionStrings__Redis}
+                secretKeyRef: {name: {{ . }}, key: ConnectionStrings__Redis}
             {{- end }}
             - name: SSL_CERT_DIR
               value: /etc/ssl/certs:/etc/ssl/trusted-ca

@@ -14,7 +14,7 @@ public sealed class ApprovalTests
 	private const string Pin = "pinned";
 	private const string Origin = "https://ansible.example.org";
 	private const string RelyingParty = "ansible.example.org";
-	private const string Credential = "Y3JlZGVudGlhbA";
+	private const string Credential = "Y3JlZGVudGlhbA"; // test value, gitleaks:allow
 
 	private sealed class Clock : TimeProvider
 	{

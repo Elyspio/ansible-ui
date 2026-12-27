@@ -15,7 +15,7 @@ services:
       - mongo
     environment:
       ConnectionStrings__MongoDB: "mongodb://mongo:27017/ansible-ui"
-      Auth__Authority: "https://auth.elyspio.fr/realms/internal"
+      Auth__Authority: "https://sso.example.lan/realms/main"
       Auth__Audience: "ansible-ui"
       Cors__AllowedOrigins__0: "http://localhost:4000"
     ports:

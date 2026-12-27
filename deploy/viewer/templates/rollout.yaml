@@ -51,7 +51,7 @@ spec:
       {{- end }}
       containers:
         - name: frontend
-          image: {{ required "Set image" .Values.image | quote }}
+          image: "{{ required "Set repository" .Values.repository }}:{{ required "Set front.tag" .Values.front.tag }}"
           securityContext:
             runAsNonRoot: true
             runAsUser: 101

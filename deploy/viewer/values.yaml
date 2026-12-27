@@ -1,6 +1,9 @@
 replicaCount: 1
 host: ""
-image: ""
+# Image without tag. The tag is front.tag, kept in the release file of the environment.
+repository: ""
+front:
+  tag: ""
 pullSecret: ""
 # Leave the existing SPA in charge until the first promotion.
 serveActive: false

@@ -25,6 +25,10 @@ window.ansibleUi = {
 };
 ```
 
+## Contributing
+
+Development happens in a private repository. The public repository receives a signed copy after every successful build, so pull requests cannot be merged there. Use issues instead.
+
 ## Development
 
 Requirements: .NET 11 SDK, pnpm, Docker (for Aspire containers).
