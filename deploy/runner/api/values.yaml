@@ -12,3 +12,7 @@ caConfigMap: ""
 active: false
 otel:
   endpoint: ""
+canary:
+  enabled: false
+  secret: ""
+  tag: ""

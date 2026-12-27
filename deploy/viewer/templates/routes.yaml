@@ -8,16 +8,8 @@ spec:
   entryPoints: [websecure]
   routes:
     - kind: Rule
-      match: Host(`{{ $host }}`) && (Path(`/__preview`) || Path(`/__active`) || ({{ $spa }} && HeaderRegexp(`Cookie`, `(^|; *)__Host-ansible-preview=1(;|$)`)))
-      priority: 210
-      services:
-        - name: {{ .Release.Name }}-preview
-          port: 80
-    {{- if .Values.serveActive }}
-    - kind: Rule
-      match: Host(`{{ $host }}`) && {{ $spa }}
+      match: Host(`{{ $host }}`) && {{ $spa }} && {{ if .Values.serveActive }}!{{ end }}Header(`Canary`, `true`)
       priority: 200
       services:
-        - name: {{ .Release.Name }}-active
+        - name: {{ .Release.Name }}-{{ if .Values.serveActive }}active{{ else }}preview{{ end }}
           port: 80
-    {{- end }}

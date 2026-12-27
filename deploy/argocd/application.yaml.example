@@ -1,4 +1,4 @@
-# Example: one application, two charts (API and blue-green SPA). Provide your own values and release files.
+# Example: one application, two charts (API and SPA Rollout). Provide your own values and release files.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:

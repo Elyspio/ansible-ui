@@ -26,7 +26,7 @@ spec:
     blueGreen:
       activeService: {{ $name }}-active
       previewService: {{ $name }}-preview
-      autoPromotionEnabled: false
+      autoPromotionEnabled: {{ and .Values.serveActive (.Values.front.autoPromote | default false) }}
       scaleDownDelaySeconds: 60
   template:
     metadata:

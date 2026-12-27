@@ -40,6 +40,16 @@ builder.Services.AddCors(options => options.AddPolicy(corsPolicy, policy =>
 
 var app = builder.Build();
 
+// Both slots share an origin. Never reuse the SPA shell or runtime config across slots.
+app.Use(async (context, next) =>
+{
+	if (context.Request.Headers["Canary"] == "true" || context.Request.Path == "/conf.js")
+	{
+		context.Response.Headers.CacheControl = "private, no-store";
+		context.Response.Headers.Append("Vary", "Canary");
+	}
+	await next();
+});
 app.UseDefaultFiles();
 app.UseStaticFiles();
 

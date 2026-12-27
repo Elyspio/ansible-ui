@@ -1,19 +1,34 @@
 {{- if and (gt (int .Values.replicaCount) 1) (empty .Values.redisSecret) }}
 {{- fail "Multiple API replicas require redisSecret" }}
 {{- end }}
+{{- $slot := .Values.canary }}
+{{- range $canary := list false true }}
+{{- if or (not $canary) $slot.enabled }}
+{{- $name := ternary (printf "%s-canary" (trimSuffix "-green" $.Release.Name)) $.Release.Name $canary }}
+{{- $count := ternary (ternary 1 0 (not (empty $slot.tag))) (int $.Values.replicaCount) $canary }}
+{{- $redis := ternary "" $.Values.redisSecret $canary }}
+{{- $secret := ternary $slot.secret $.Values.secret $canary }}
+{{- $tag := ternary (default $.Values.api.tag $slot.tag) $.Values.api.tag $canary }}
+{{- if and $canary (eq $secret $.Values.secret) }}{{ fail "Canary requires a separate secret" }}{{ end }}
+{{- with $ }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ .Release.Name }}
+  name: {{ $name }}
 spec:
-  replicas: {{ .Values.replicaCount }}
+  replicas: {{ $count }}
   strategy:
+    {{- if $canary }}
+    type: Recreate
+    {{- else }}
     rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+    {{- end }}
   selector:
-    matchLabels: {app: {{ .Release.Name }}}
+    matchLabels: {app: {{ $name }}}
   template:
     metadata:
-      labels: {app: {{ .Release.Name }}}
+      labels: {app: {{ $name }}}
     spec:
       topologySpreadConstraints:
         - maxSkew: 1
@@ -21,7 +36,7 @@ spec:
           whenUnsatisfiable: DoNotSchedule
           nodeTaintsPolicy: Honor
           labelSelector:
-            matchLabels: {app: {{ .Release.Name }}}
+            matchLabels: {app: {{ $name }}}
           matchLabelKeys: [pod-template-hash]
       tolerations:
         - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
@@ -31,7 +46,7 @@ spec:
         - name: {{ required "Set pullSecret" .Values.pullSecret }}
       containers:
         - name: api
-          image: "{{ required "Set repository" .Values.repository }}:{{ required "Set api.tag" .Values.api.tag }}"
+          image: "{{ required "Set repository" .Values.repository }}:{{ required "Set api.tag" $tag }}"
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -39,14 +54,14 @@ spec:
             runAsNonRoot: true
             runAsUser: 1654
           env:
-            {{- with .Values.redisSecret }}
+            {{- with $redis }}
             - name: ConnectionStrings__Redis
               valueFrom:
                 secretKeyRef: {name: {{ . }}, key: ConnectionStrings__Redis}
             {{- end }}
             - name: SSL_CERT_DIR
               value: /etc/ssl/certs:/etc/ssl/trusted-ca
-            {{- with (.Values.otel).endpoint }}
+            {{- with and (not $canary) (.Values.otel).endpoint }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: {{ . | quote }}
             - name: OTEL_SERVICE_NAME
@@ -63,7 +78,7 @@ spec:
       volumes:
         - name: settings
           secret:
-            secretName: {{ required "Set secret" .Values.secret }}
+            secretName: {{ required "Set secret" $secret }}
         - name: ca
           configMap:
             name: {{ required "Set caConfigMap" .Values.caConfigMap }}
@@ -71,11 +86,14 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ .Release.Name }}
+  name: {{ $name }}
 spec:
-  selector: {app: {{ .Release.Name }}}
+  selector: {app: {{ $name }}}
   ports:
     - port: 4000
+{{- end }}
+{{- end }}
+{{- end }}
 ---
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
@@ -84,13 +102,23 @@ metadata:
 spec:
   entryPoints: [websecure]
   routes:
+    {{- if $slot.enabled }}
+    - kind: Rule
+      match: Host(`{{ .Values.host }}`) && Header(`Canary`, `true`) && !PathPrefix(`/api/runner/`)
+      priority: 230
+      services:
+        - name: {{ trimSuffix "-green" .Release.Name }}-canary
+          port: 4000
+    {{- end }}
     - kind: Rule
       match: >-
         Host(`{{ required "Set host" .Values.host }}`) &&
         (PathPrefix(`/api/runner/`) ||
         ((PathPrefix(`/api/`) || PathPrefix(`/hubs/`) || Path(`/conf.js`))
-        {{- if not .Values.active }}
-        && HeaderRegexp(`Cookie`, `(^|; *)__Host-ansible-preview=1(;|$)`)
+        {{- if .Values.active }}
+        && !Header(`Canary`, `true`)
+        {{- else }}
+        && Header(`Canary`, `true`)
         {{- end }}
         ))
       priority: 220
