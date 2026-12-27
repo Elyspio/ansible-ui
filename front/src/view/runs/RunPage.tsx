@@ -1,20 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link as RouterLink, useParams } from "react-router";
-import {
-	Alert,
-	Box,
-	Button,
-	Chip,
-	IconButton,
-	Skeleton,
-	Table,
-	TableBody,
-	TableCell,
-	TableHead,
-	TableRow,
-	Tooltip,
-	Typography,
-} from "@mui/material";
+import { Alert, Box, Button, Chip, IconButton, Skeleton, Tooltip, Typography } from "@mui/material";
 import ArrowBackRoundedIcon from "@mui/icons-material/ArrowBackRounded";
 import StopCircleRoundedIcon from "@mui/icons-material/StopCircleRounded";
 import { useRun } from "@/core/api/queries";
@@ -24,7 +10,7 @@ import { formatDateTime, formatDuration } from "@/core/format";
 import { mono } from "@/config/theme";
 import { StatusChip } from "@/view/components/StatusChip";
 import { DraftRunChip } from "./DraftRunChip";
-import { Terminal } from "./Terminal";
+import { RunOutput } from "./RunOutput";
 import { RunAgainButton } from "./RunAgainButton";
 
 export function RunPage() {
@@ -42,8 +28,6 @@ export function RunPage() {
 		const timer = setInterval(() => forceTick((t) => t + 1), 1000);
 		return () => clearInterval(timer);
 	}, [run?.status]);
-
-	const text = (run?.output ?? []).join("");
 
 	if (error)
 		return (
@@ -142,59 +126,7 @@ export function RunPage() {
 				</Alert>
 			)}
 
-			<Terminal text={text || (run?.status === "Queued" ? "" : "")} follow={active} />
-
-			{run && run.recap.length > 0 && (
-				<Box sx={{ pb: 1 }}>
-					<Typography
-						variant="overline"
-						sx={{
-							color: "text.secondary",
-						}}
-					>
-						Play recap
-					</Typography>
-					<Table size="small" sx={{ maxWidth: 720, "& td, & th": { ...mono } }}>
-						<TableHead>
-							<TableRow>
-								<TableCell>host</TableCell>
-								<TableCell align="right">ok</TableCell>
-								<TableCell align="right">changed</TableCell>
-								<TableCell align="right">unreachable</TableCell>
-								<TableCell align="right">failed</TableCell>
-								<TableCell align="right">skipped</TableCell>
-							</TableRow>
-						</TableHead>
-						<TableBody>
-							{run.recap.map((host) => (
-								<TableRow key={host.host}>
-									<TableCell>{host.host}</TableCell>
-									<TableCell align="right">{host.ok}</TableCell>
-									<TableCell
-										align="right"
-										sx={{ color: host.changed ? "warning.main" : undefined }}
-									>
-										{host.changed}
-									</TableCell>
-									<TableCell
-										align="right"
-										sx={{ color: host.unreachable ? "error.main" : undefined }}
-									>
-										{host.unreachable}
-									</TableCell>
-									<TableCell
-										align="right"
-										sx={{ color: host.failed ? "error.main" : undefined }}
-									>
-										{host.failed}
-									</TableCell>
-									<TableCell align="right">{host.skipped}</TableCell>
-								</TableRow>
-							))}
-						</TableBody>
-					</Table>
-				</Box>
-			)}
+			{run && <RunOutput key={run.id} run={run} />}
 		</Box>
 	);
 }

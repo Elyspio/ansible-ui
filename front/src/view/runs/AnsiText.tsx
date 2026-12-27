@@ -1,10 +1,11 @@
 import { memo, type ReactNode } from "react";
+import { terminal } from "@/config/theme";
 
 // Minimal SGR renderer for ansible-playbook output (ANSIBLE_FORCE_COLOR).
 // Supports reset, bold and the 16 foreground colors — everything Ansible emits.
 const colors: Record<number, string> = {
 	30: "#8a938e", // black → dim gray on dark terminal
-	31: "#f0635f", // red — failed, errors
+	31: terminal.error, // red — failed, errors
 	32: "#4fce8f", // green — ok
 	33: "#e6c452", // yellow — changed
 	34: "#6fa8f5", // blue
