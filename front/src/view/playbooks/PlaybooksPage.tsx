@@ -158,24 +158,9 @@ export function PlaybooksPage() {
 							Discovered on the control node — refreshed with git pull.
 						</Typography>
 					</Box>
-					<Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-						{repository.data?.revision && (
-							<Box
-								sx={{
-									px: 1.5,
-									py: 1,
-									border: "1px solid rgba(52, 211, 153, 0.3)",
-									borderRadius: 1.5,
-									color: "var(--accent)",
-									bgcolor: "var(--chip-bg)",
-									...mono,
-									fontSize: 12.5,
-								}}
-							>
-								HEAD {repository.data.revision.slice(0, 8)}
-							</Box>
-						)}
-						<Tooltip title="Refresh playbooks">
+					<Tooltip title="Refresh playbooks">
+						{/* A disabled button does not trigger its tooltip. */}
+						<span>
 							<IconButton
 								onClick={() => void refetch()}
 								disabled={isFetching}
@@ -187,8 +172,8 @@ export function PlaybooksPage() {
 									<RefreshRoundedIcon fontSize="small" />
 								)}
 							</IconButton>
-						</Tooltip>
-					</Box>
+						</span>
+					</Tooltip>
 				</Box>
 
 				{error && (
