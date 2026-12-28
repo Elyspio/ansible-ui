@@ -67,6 +67,10 @@ app.MapControllers();
 app.MapHub<RunHub>("/hubs/runs").RequireAuthorization();
 app.MapDefaultEndpoints(); // /health, /alive
 
+// Tells the operator which version answers: marked requests reach production while no Canary is deployed.
+app.MapGet("/api/delivery", (HttpRequest request, IConfiguration config) =>
+	new { CanaryRequested = request.Headers["Canary"] == "true", Version = config["APP_VERSION"] }).RequireAuthorization();
+
 // SPA fallback — any non-API/non-hub route serves the React app (wwwroot/index.html).
 app.MapFallbackToFile("index.html");
 

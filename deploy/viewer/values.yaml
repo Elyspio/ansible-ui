@@ -7,3 +7,6 @@ front:
 pullSecret: ""
 # Leave the existing SPA in charge until the first promotion.
 serveActive: false
+# Set by the release file while a candidate owns the Canary slot of the API chart: marked requests are then its own.
+canary:
+  tag: ""

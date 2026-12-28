@@ -8,7 +8,10 @@ spec:
   entryPoints: [websecure]
   routes:
     - kind: Rule
-      match: Host(`{{ $host }}`) && {{ $spa }} && {{ if .Values.serveActive }}!{{ end }}Header(`Canary`, `true`)
+      match: Host(`{{ $host }}`) && {{ $spa }}
+        {{- if not .Values.serveActive }} && Header(`Canary`, `true`)
+        {{- else if .Values.canary.tag }} && !Header(`Canary`, `true`)
+        {{- end }}
       priority: 200
       services:
         - name: {{ .Release.Name }}-{{ if .Values.serveActive }}active{{ else }}preview{{ end }}

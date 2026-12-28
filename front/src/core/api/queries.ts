@@ -20,6 +20,7 @@ export const qk = {
 	inventory: ["inventory"] as const,
 	hostVars: (host: string) => ["inventory", "hosts", host, "vars"] as const,
 	repository: ["repository"] as const,
+	delivery: ["delivery"] as const,
 	pendingRevision: ["pending-revision"] as const,
 	files: ["files"] as const,
 	file: (revision: string, path: string) => ["files", revision, path] as const,

@@ -64,3 +64,7 @@ export const apiBaseUrl = runtimeConfig.endpoints.core ?? "";
 
 /** App version = Docker tag injected at image build; "dev" outside the image. */
 export const appVersion: string = import.meta.env.VITE_APP_VERSION ?? "dev";
+
+/** Pull request that brought this version, and its forge. Empty outside the CI images. */
+export const appPullRequest: string = import.meta.env.VITE_APP_PULL_REQUEST ?? "";
+export const appSourceUrl: string = import.meta.env.VITE_APP_SOURCE_URL ?? "";

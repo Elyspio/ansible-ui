@@ -19,6 +19,10 @@ declare global {
 	interface ImportMetaEnv {
 		/** Docker tag injected at image build time; absent in dev. */
 		readonly VITE_APP_VERSION?: string;
+		/** Number of the pull request of this build, set by the CI; absent for a direct push. */
+		readonly VITE_APP_PULL_REQUEST?: string;
+		/** Address of the repository, set by the CI. */
+		readonly VITE_APP_SOURCE_URL?: string;
 		/** OIDC authority injected by the Aspire AppHost for local dev; absent otherwise. */
 		readonly VITE_OIDC_AUTHORITY?: string;
 		/** OIDC client id injected by the Aspire AppHost for local dev; absent otherwise. */

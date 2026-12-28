@@ -62,6 +62,18 @@ public sealed class MultiInstanceTests(MultiInstanceTests.Cluster cluster) : ICl
 	}
 
 	[Fact]
+	public async Task Delivery_tells_which_version_answers_a_marked_request()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		await using var api = await cluster.StartAsync($"delivery-{Guid.NewGuid():N}", ct);
+		const string url = "/api/delivery";
+		(await api.Worker.GetAsync(url, ct)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+		(await api.User.GetStringAsync(url, ct)).ShouldBe("""{"canaryRequested":false,"version":"main-test"}""");
+		api.User.DefaultRequestHeaders.Add("Canary", "true");
+		(await api.User.GetStringAsync(url, ct)).ShouldBe("""{"canaryRequested":true,"version":"main-test"}""");
+	}
+
+	[Fact]
 	public async Task Run_continues_on_the_other_instance_after_a_crash()
 	{
 		var ct = TestContext.Current.CancellationToken;
@@ -314,7 +326,7 @@ public sealed class MultiInstanceTests(MultiInstanceTests.Cluster cluster) : ICl
 				{
 					["ASPNETCORE_URLS"] = url, ["ASPNETCORE_ENVIRONMENT"] = "Production", ["Logging__LogLevel__Default"] = "Warning",
 					["ConnectionStrings__MongoDB"] = _mongo.ConnectionString, ["Mongo__Database"] = database,
-					["ConnectionStrings__Redis"] = Redis.ConnectionString,
+					["ConnectionStrings__Redis"] = Redis.ConnectionString, ["APP_VERSION"] = "main-test",
 					["Auth__Authority"] = _issuer.Urls.Single(), ["Auth__Audience"] = Audience,
 					["Runner__Subject"] = "operator", ["Runner__Audience"] = "test", ["Runner__SigningKeyPath"] = _signingKey,
 					["Runner__TokenSha256"] = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Token)))

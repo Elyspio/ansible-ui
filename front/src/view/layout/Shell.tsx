@@ -19,11 +19,12 @@ import DnsRoundedIcon from "@mui/icons-material/DnsRounded";
 import FolderOpenRoundedIcon from "@mui/icons-material/FolderOpenRounded";
 import DarkModeRoundedIcon from "@mui/icons-material/DarkModeRounded";
 import LightModeRoundedIcon from "@mui/icons-material/LightModeRounded";
-import { appVersion } from "@/config/runtime";
 import { mono, type Mode } from "@/config/theme";
 import { useAuth } from "@/core/auth/useAuth";
 import { ApprovalBanner } from "@/view/approval/ApprovalBanner";
+import { DeliveryBanner } from "./DeliveryBanner";
 import { RepositoryStatusPanel } from "./RepositoryStatusPanel";
+import { VersionLink } from "./VersionLink";
 
 const NAV = [
 	{ to: "/", label: "Playbooks", icon: <PlayArrowRoundedIcon /> },
@@ -115,16 +116,7 @@ export function Shell({
 						<Typography noWrap sx={{ fontSize: 12.5, fontWeight: 600 }}>
 							{user.name}
 						</Typography>
-						<Typography
-							noWrap
-							sx={{
-								color: "text.secondary",
-								...mono,
-								fontSize: 10.5,
-							}}
-						>
-							{appVersion}
-						</Typography>
+						<VersionLink />
 					</Box>
 					<Tooltip title={mode === "dark" ? "Light mode" : "Dark mode"}>
 						<IconButton size="small" onClick={onToggleMode}>
@@ -171,6 +163,7 @@ export function Shell({
 						</ListItemButton>
 					))}
 				</Box>
+				<DeliveryBanner />
 				<ApprovalBanner />
 				{children}
 			</Box>

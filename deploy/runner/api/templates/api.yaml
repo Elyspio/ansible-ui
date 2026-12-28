@@ -2,6 +2,8 @@
 {{- fail "Multiple API replicas require redisSecret" }}
 {{- end }}
 {{- $slot := .Values.canary }}
+{{- /* Without a candidate, marked requests fall back to Green. With one, they never do, even while it restarts. */}}
+{{- $candidate := and $slot.enabled $slot.tag }}
 {{- range $canary := list false true }}
 {{- if or (not $canary) $slot.enabled }}
 {{- $name := ternary (printf "%s-canary" (trimSuffix "-green" $.Release.Name)) $.Release.Name $canary }}
@@ -53,6 +55,8 @@ spec:
             runAsNonRoot: true
             runAsUser: 1654
           env:
+            - name: APP_VERSION
+              value: {{ $tag | quote }}
             {{- with .Values.redisSecret }}
             - name: ConnectionStrings__Redis
               valueFrom:
@@ -101,7 +105,7 @@ metadata:
 spec:
   entryPoints: [websecure]
   routes:
-    {{- if $slot.enabled }}
+    {{- if $candidate }}
     - kind: Rule
       match: Host(`{{ .Values.host }}`) && Header(`Canary`, `true`) && !PathPrefix(`/api/runner/`)
       priority: 230
@@ -114,10 +118,10 @@ spec:
         Host(`{{ required "Set host" .Values.host }}`) &&
         (PathPrefix(`/api/runner/`) ||
         ((PathPrefix(`/api/`) || PathPrefix(`/hubs/`) || Path(`/conf.js`))
-        {{- if .Values.active }}
-        && !Header(`Canary`, `true`)
-        {{- else }}
+        {{- if not .Values.active }}
         && Header(`Canary`, `true`)
+        {{- else if $candidate }}
+        && !Header(`Canary`, `true`)
         {{- end }}
         ))
       priority: 220

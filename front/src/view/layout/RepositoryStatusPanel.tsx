@@ -98,17 +98,6 @@ export function RepositoryStatusPanel() {
 				</Tooltip>
 				<EnrollPasskeyDialog open={enrolling} onClose={() => setEnrolling(false)} />
 			</Box>
-			<Typography
-				sx={{
-					color: "text.secondary",
-					mt: 0.75,
-					...mono,
-					fontSize: 10,
-				}}
-			>
-				Révision distante {data.remoteRevision?.slice(0, 8) ?? "inconnue"}
-				{data.isRunningPlaybook ? " · Run actif" : ""}
-			</Typography>
 		</Box>
 	);
 }
