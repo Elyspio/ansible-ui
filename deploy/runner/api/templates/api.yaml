@@ -6,7 +6,6 @@
 {{- if or (not $canary) $slot.enabled }}
 {{- $name := ternary (printf "%s-canary" (trimSuffix "-green" $.Release.Name)) $.Release.Name $canary }}
 {{- $count := ternary (ternary 1 0 (not (empty $slot.tag))) (int $.Values.replicaCount) $canary }}
-{{- $redis := ternary "" $.Values.redisSecret $canary }}
 {{- $secret := ternary $slot.secret $.Values.secret $canary }}
 {{- $tag := ternary (default $.Values.api.tag $slot.tag) $.Values.api.tag $canary }}
 {{- if and $canary (eq $secret $.Values.secret) }}{{ fail "Canary requires a separate secret" }}{{ end }}
@@ -54,7 +53,7 @@ spec:
             runAsNonRoot: true
             runAsUser: 1654
           env:
-            {{- with $redis }}
+            {{- with .Values.redisSecret }}
             - name: ConnectionStrings__Redis
               valueFrom:
                 secretKeyRef: {name: {{ . }}, key: ConnectionStrings__Redis}
