@@ -5,6 +5,7 @@ import {
 	fromBase64Url,
 	openReview,
 	publicKeyFromAttestation,
+	sha256,
 	signApproval,
 	toBase64Url,
 } from "./passkey";
@@ -54,14 +55,19 @@ it("asks for user verification with the enrolled passkey and relays the assertio
 });
 
 it("opens only the review hashed in the challenge and keeps that challenge", async () => {
-	const content = '{"revision":"b","challenge":"forged","note":"é"}';
-	const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(content));
-	const challenge = toBase64Url(hash);
+	const content =
+		'{"purpose":"ansible-ui/approve-revision/v1","revision":"b","challenge":"forged","note":"é"}';
+	const challenge = await sha256(content);
 	const opened = await openReview({ ...pending, content, challenge });
 	expect([opened.review.revision, opened.challenge]).toEqual(["b", challenge]);
 	await expect(
 		openReview({ ...pending, content: content.replace("b", "c"), challenge }),
 	).rejects.toThrow("ne correspondent pas");
+
+	const schedule = '{"purpose":"ansible-ui/change-schedule/v1","revision":"b","base":"a"}';
+	await expect(
+		openReview({ ...pending, content: schedule, challenge: await sha256(schedule) }),
+	).rejects.toThrow("ne concerne pas une révision");
 });
 
 it("never signs changes the operator did not read", async () => {

@@ -25,13 +25,22 @@ public sealed class RunnerStore(IMongoDatabase database, IRealtimeNotifier notif
 	private readonly IMongoCollection<State> _state = database.GetCollection<State>("runner_state");
 	public IMongoCollection<Run> Runs { get; } = database.GetCollection<Run>(RunRepository.CollectionName);
 
-	public Task EnsureIndexAsync(CancellationToken ct) => Runs.Indexes.CreateOneAsync(
+	public Task<bool> HasRunAsync(Guid id, CancellationToken ct) => Runs.Find(r => r.Id == id).AnyAsync(ct);
+
+	public Task EnsureIndexAsync(CancellationToken ct) => Runs.Indexes.CreateManyAsync([
+		new CreateIndexModel<Run>(Builders<Run>.IndexKeys.Ascending(r => r.ScheduleId).Descending(r => r.CreatedAt)),
+		new CreateIndexModel<Run>(Builders<Run>.IndexKeys.Ascending(r => r.FinishedAt),
+			new CreateIndexOptions<Run>
+			{
+				Name = "scheduled_history", ExpireAfter = TimeSpan.FromDays(90),
+				PartialFilterExpression = Builders<Run>.Filter.Type(r => r.ScheduleId, global::MongoDB.Bson.BsonType.String)
+			}),
 		new CreateIndexModel<Run>(Builders<Run>.IndexKeys.Ascending(r => r.Active),
 			new CreateIndexOptions<Run>
 			{
 				Name = "one_reserved_or_running", Unique = true,
 				PartialFilterExpression = Builders<Run>.Filter.Eq(r => r.Active, true)
-			}), cancellationToken: ct);
+			})], cancellationToken: ct);
 
 	public async Task<State> ReadAsync(CancellationToken ct)
 	{

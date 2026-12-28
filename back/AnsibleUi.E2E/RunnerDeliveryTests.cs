@@ -46,7 +46,8 @@ public sealed class RunnerDeliveryTests(MongoCoordinationTests.MongoFixture mong
 			await signer.AuthorizeAsync(run, user, ct);
 			await repo.InsertAsync(run, ct);
 			var lifetime = new ApplicationLifetime(NullLogger<ApplicationLifetime>.Instance);
-			RunnerController Replica() => new(new RunnerStore(database, events), new RunnerDelivery(store, events), credentials, lifetime)
+			RunnerController Replica() => new(new RunnerStore(database, events), new RunnerDelivery(store, events), credentials,
+				new ScheduleStore(database, store, events), lifetime)
 			{
 				ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
 			};
@@ -176,6 +177,116 @@ public sealed class RunnerDeliveryTests(MongoCoordinationTests.MongoFixture mong
 		(await store.GetPendingRevisionAsync(ct))!.Error.ShouldBe("refused");
 		await store.RejectRevisionAsync(pending with { Challenge = "expired", Expires = DateTime.UtcNow.AddSeconds(-1) }, ct);
 		await Should.ThrowAsync<AnsibleUi.Abstractions.Exceptions.HttpException>(() => store.SubmitProofAsync(proof with { Challenge = "expired" }, ct));
+	}
+
+	[Fact]
+	public async Task Scheduled_runs_are_idempotent_and_pause_survives_publication()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var database = mongo.Client.GetDatabase($"schedule-{Guid.NewGuid():N}");
+		var events = new Events();
+		var store = new RunnerStore(database, events);
+		await store.EnsureIndexAsync(ct);
+		var controls = new ScheduleStore(database, store, events);
+		var launcher = new RunLauncher(new RunRepository(database), events);
+		using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+		var path = Path.GetTempFileName();
+		try
+		{
+			await File.WriteAllTextAsync(path, key.ExportPkcs8PrivateKeyPem(), ct);
+			using var credentials = new RunnerCredentials(Options.Create(new RunnerOptions
+			{
+				Subject = "operator", Audience = "test", SigningKeyPath = path, TokenSha256 = new string('a', 64)
+			}));
+			var signer = new JobSigner(credentials, store, Options.Create(new Web.Auth.AuthOptions { Authority = "issuer" }));
+			var now = DateTimeOffset.UtcNow;
+			var p = new ScheduleProfile { Id = "audit", Playbook = "playbooks/ping.yml",
+				OffsetMinutes = now.Minute };
+			var paused = p with { Id = "paused" };
+			var publication = new Publication(new(new string('a', 40), [Playbook.FromPath(p.Playbook)], new([], [])), []);
+			await controls.PauseAsync(paused.Id, true, ct);
+			await controls.ReportAsync(new(1, [p, paused]), ct);
+			await store.PublishAsync(publication, ct);
+			Task Submit(ScheduleProfile profile) => signer.SubmitScheduledAsync(
+				new(profile, profile.RunId("test", profile.Slot(now))), controls, launcher, ct);
+			await Submit(paused);
+			await store.RejectRevisionAsync(null, ct);
+			var refused = await Should.ThrowAsync<AnsibleUi.Abstractions.Exceptions.HttpException>(() => Submit(p));
+			refused.StatusCode.ShouldBe(409);
+			// A schedule follows the approved revision, without a new signature.
+			var approved = new string('b', 40);
+			await store.PublishAsync(publication with { Snapshot = publication.Snapshot with { Revision = approved } }, ct);
+			(await controls.ListAsync(ct)).Schedules[0].Blocked.ShouldBeNull();
+			await Task.WhenAll(Submit(p), Submit(p));
+			var views = (await controls.ListAsync(ct)).Schedules;
+			views[1].Paused.ShouldBeTrue();
+			views[1].History.ShouldBeEmpty();
+			views[0].History.Count.ShouldBe(1);
+			views[0].Overdue.ShouldBeFalse();
+			(await controls.ReadAsync(p.Id, ct))!.Reason.ShouldBeNull();
+			await database.GetCollection<ScheduleStore.Control>("schedule_controls").UpdateOneAsync(c => c.Id == p.Id,
+				Builders<ScheduleStore.Control>.Update.Set(c => c.ActivatedAt, now.AddHours(-3).UtcDateTime), cancellationToken: ct);
+			var overdue = (await controls.ListAsync(ct)).Schedules[0];
+			overdue.Overdue.ShouldBeTrue();
+			overdue.SkippedAt.ShouldBe(p.Slot(now).AddHours(-1).UtcDateTime);
+			await controls.PauseAsync(p.Id, true, ct);
+			await Submit(p);
+			(await controls.ReadAsync(p.Id, ct))!.SkippedAt.ShouldBeNull();
+			await controls.PauseAsync(p.Id, false, ct);
+			(await controls.ListAsync(ct)).Schedules[0].Overdue.ShouldBeFalse();
+			var assignment = (await store.AcquireAsync(ct)).Item1!;
+			var job = assignment.Job.Verify(key, assignment.Id, "test", "issuer", "operator", DateTimeOffset.UtcNow, true);
+			p.Check(job, now);
+			job.Revision.ShouldBe(approved);
+			Should.Throw<InvalidDataException>(() => assignment.Job.Verify(key, assignment.Id, "test", "issuer", "operator", now));
+		}
+		finally { File.Delete(path); }
+	}
+
+	[Fact]
+	public async Task Schedule_change_is_relayed_once_and_its_answer_is_displayed()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var database = mongo.Client.GetDatabase($"change-{Guid.NewGuid():N}");
+		var events = new Events();
+		var store = new RunnerStore(database, events);
+		var schedules = new ScheduleStore(database, store, events);
+		var change = new SignedScheduleChange("content", new("challenge", "credential", "client", "authenticator", "signature"));
+		var p = new ScheduleProfile { Id = "audit", Playbook = "playbooks/ping.yml" };
+		await store.PublishAsync(new(new(new string('a', 40), [], new([], [])), []), ct);
+		async Task RefusedAsync() => (await Should.ThrowAsync<AnsibleUi.Abstractions.Exceptions.HttpException>(
+			() => schedules.SubmitChangeAsync(change, ct))).StatusCode.ShouldBe(409);
+
+		await RefusedAsync();
+		await schedules.ReportAsync(new(1, [p]), ct);
+		await RefusedAsync();
+		var editing = new ScheduleEditing("test", [p.Playbook], [""], "ansible.example.org", ["credential"]);
+		await schedules.ReportAsync(new(1, [p], editing), ct);
+		await schedules.PauseAsync(p.Id, true, ct);
+		await schedules.SubmitChangeAsync(change, ct);
+		await RefusedAsync();
+		// The regular report of the worker must not lose the change.
+		await schedules.ReportAsync(new(1, [p], editing), ct);
+		(await schedules.HasChangeAsync(ct)).ShouldBeTrue();
+		(await schedules.ListAsync(ct)).Changing.ShouldBeTrue();
+		(await schedules.TakeChangeAsync(ct)).ShouldBe(change);
+		(await schedules.TakeChangeAsync(ct)).ShouldBeNull();
+
+		await schedules.ReportAsync(new(2, [], editing, new("challenge", null)), ct);
+		var list = await schedules.ListAsync(ct);
+		(list.Schedules.Count, list.Version, list.Changing, list.Outcome).ShouldBe((0, 2, false, new("challenge", null)));
+		list.Editing!.Limits.ShouldBe([""]);
+		await schedules.ReportAsync(new(3, [p], editing), ct);
+		(await schedules.ListAsync(ct)).Schedules.Single().Paused.ShouldBeFalse();
+
+		// A change the worker never took must not block the next one, nor reach a later worker.
+		await schedules.SubmitChangeAsync(change, ct);
+		await database.GetCollection<MongoDB.Bson.BsonDocument>("schedule_state").UpdateOneAsync(
+			Builders<MongoDB.Bson.BsonDocument>.Filter.Empty,
+			Builders<MongoDB.Bson.BsonDocument>.Update.Set("submittedAt", DateTime.UtcNow.AddMinutes(-11)), cancellationToken: ct);
+		(await schedules.HasChangeAsync(ct)).ShouldBeFalse();
+		await schedules.SubmitChangeAsync(change, ct);
+		(await schedules.HasChangeAsync(ct)).ShouldBeTrue();
 	}
 
 	private sealed class Events : IRealtimeNotifier

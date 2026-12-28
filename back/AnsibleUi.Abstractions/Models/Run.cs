@@ -8,6 +8,7 @@ public sealed class Run
 	[JsonIgnore] public SignedJob? Authorization { get; set; }
 	[JsonIgnore] public bool Active { get; set; }
 	[JsonIgnore] public Guid? Attempt { get; set; }
+	public string? ScheduleId { get; init; }
 	public int NextSequence { get; set; }
 	public DateTime? LastContact { get; set; }
 	public string? Revision { get; set; }

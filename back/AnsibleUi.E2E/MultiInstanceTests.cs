@@ -26,6 +26,42 @@ public sealed class MultiInstanceTests(MultiInstanceTests.Cluster cluster) : ICl
 	private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
 
 	[Fact]
+	public async Task Scheduled_endpoint_requires_worker_and_deduplicates_between_replicas()
+	{
+		var ct = TestContext.Current.CancellationToken;
+		var database = $"schedule-{Guid.NewGuid():N}";
+		await using var first = await cluster.StartAsync(database, ct);
+		await using var second = await cluster.StartAsync(database, ct);
+		var now = DateTimeOffset.UtcNow;
+		var p = new ScheduleProfile { Id = "audit", Playbook = "playbooks/site.yml",
+			OffsetMinutes = now.Minute };
+		var publication = new Publication(new(new string('a', 40), [Playbook.FromPath(p.Playbook)], new([], [])), []);
+		using var published = await first.Worker.PostAsJsonAsync("/api/runner/publish", publication, ct);
+		published.EnsureSuccessStatusCode();
+		var request = new ScheduleRequest(p, p.RunId("test", p.Slot(now)));
+		const string url = "/api/runner/scheduled";
+		(await first.Worker.PostAsJsonAsync(url, request, ct)).StatusCode.ShouldBe(HttpStatusCode.Conflict);
+		var editing = new ScheduleEditing("test", [p.Playbook], [""], "ansible.example.org", ["credential"]);
+		(await first.User.PostAsJsonAsync("/api/runner/schedules", new ScheduleState(1, [p], editing), ct)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+		(await first.Worker.PostAsJsonAsync("/api/runner/schedules", new ScheduleState(1, [p], editing), ct)).EnsureSuccessStatusCode();
+		(await first.User.PostAsJsonAsync(url, request, ct)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+		(await first.Worker.GetAsync("/api/schedules", ct)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+		(await first.Worker.PostAsJsonAsync(url, request, ct)).EnsureSuccessStatusCode();
+		(await second.Worker.PostAsJsonAsync(url, request, ct)).EnsureSuccessStatusCode();
+		var runs = await second.User.GetFromJsonAsync<Run[]>("/api/runs", Json, ct);
+		runs!.Single().ScheduleId.ShouldBe(p.Id);
+		(await AcquireAsync(first, ct)).Id.ShouldBe(request.RunId);
+
+		var change = new SignedScheduleChange("content", new("challenge", "credential", "client", "authenticator", "signature"));
+		(await first.Worker.PostAsJsonAsync("/api/schedules/changes", change, ct)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+		(await first.User.PostAsJsonAsync("/api/schedules/changes", change, ct)).StatusCode.ShouldBe(HttpStatusCode.Accepted);
+		using var poll = await second.Worker.PostAsync("/api/runner/acquire", null, ct);
+		poll.Headers.Contains("X-Schedule-Change").ShouldBeTrue();
+		using var taken = await second.Worker.PostAsync("/api/runner/schedule-change", null, ct);
+		(await taken.Content.ReadFromJsonAsync<SignedScheduleChange>(ct)).ShouldBe(change);
+	}
+
+	[Fact]
 	public async Task Run_continues_on_the_other_instance_after_a_crash()
 	{
 		var ct = TestContext.Current.CancellationToken;

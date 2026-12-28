@@ -8,7 +8,7 @@ Implémentation basée sur multi-replica. Un opérateur, un Rebond, un Run actif
 
 ## État livré
 
-Le guide de [mise en service](../deploy/runner/README.md) décrit les paramètres effectifs. L’API signe les octets JSON en ECDSA P-256 avec SHA-256. RunId sert de nonce. L’audience identifie le déploiement et la version de politique. Le Rebond fixe localement le dépôt, le SHA complet, les cibles et les playbooks. Les profils planifiés, le mTLS et la confirmation WebAuthn par Run restent des extensions possibles.
+Le guide de [mise en service](../deploy/runner/README.md) décrit les paramètres effectifs. L’API signe les octets JSON en ECDSA P-256 avec SHA-256. RunId sert de nonce. L’audience identifie le déploiement et la version de politique. Le Rebond fixe localement le dépôt, le SHA complet, les cibles et les playbooks. Les profils planifiés sont définis sur le Rebond ou signés avec une passkey qu’il vérifie. Le mTLS et la confirmation WebAuthn par Run restent des extensions possibles.
 
 ## 1. Réduire les privilèges
 
@@ -37,7 +37,7 @@ Une API qui possède la clé de signature peut produire un ordre valide. Pour le
 3. Vérifier sur le Rebond avec une bibliothèque WebAuthn la signature, le type, l’origine HTTPS exacte, le RP ID, le challenge, la présence et la vérification utilisateur requise. Lier la clé à l’opérateur. Refuser toute preuve expirée, modifiée ou rejouée. Une passkey synchronisée peut avoir un compteur nul.
 4. Un frontend compromis peut présenter un résumé trompeur. Pour résister à ce scénario, afficher et approuver le manifeste sur un poste de confiance ou en SSH humain sur le Rebond. La clé déjà enregistrée pour Keycloak reste dédiée au login. Tester le domaine interne, le navigateur, la confiance TLS et le gestionnaire de passkeys avant adoption.
 
-Pour l’automatisation future, préférer des profils locaux avec SHA, cibles et fréquence autorisés, sous une identité de service distincte.
+Pour les [Runs planifiés](../deploy/runner/README.md#scheduled-runs), le Rebond demande la signature du créneau courant sous une identité de service distincte. Il recalcule le RunId à partir du profil local complet, de l’audience et du créneau UTC, puis vérifie la révision, le playbook et les options avant le démarrage. La pause en base ne révoque pas cette autorisation locale. Une création, une modification ou une suppression depuis l’interface est signée par passkey pour une version précise des planifications. L’API la relaie, le Rebond la vérifie avec ses listes locales et l’enregistre dans son journal.
 
 ## 3. File persistante et résilience
 

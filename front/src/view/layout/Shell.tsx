@@ -13,6 +13,7 @@ import {
 } from "@mui/material";
 import TerminalRoundedIcon from "@mui/icons-material/TerminalRounded";
 import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
+import ScheduleRoundedIcon from "@mui/icons-material/ScheduleRounded";
 import HistoryRoundedIcon from "@mui/icons-material/HistoryRounded";
 import DnsRoundedIcon from "@mui/icons-material/DnsRounded";
 import FolderOpenRoundedIcon from "@mui/icons-material/FolderOpenRounded";
@@ -26,6 +27,7 @@ import { RepositoryStatusPanel } from "./RepositoryStatusPanel";
 
 const NAV = [
 	{ to: "/", label: "Playbooks", icon: <PlayArrowRoundedIcon /> },
+	{ to: "/schedules", label: "Schedules", icon: <ScheduleRoundedIcon /> },
 	{ to: "/runs", label: "History", icon: <HistoryRoundedIcon /> },
 	{ to: "/inventory", label: "Inventory", icon: <DnsRoundedIcon /> },
 	{ to: "/files", label: "Files", icon: <FolderOpenRoundedIcon /> },
@@ -45,6 +47,7 @@ export function Shell({
 	const { user } = useAuth();
 	const nav = NAV;
 	const { pathname } = useLocation();
+	const active = (to: string) => (to === "/" ? pathname === "/" : pathname.startsWith(to));
 
 	return (
 		<Box sx={{ display: "flex", minHeight: "100dvh" }}>
@@ -71,8 +74,7 @@ export function Shell({
 
 				<List sx={{ px: 1.25, display: "grid", gap: 0.25 }}>
 					{nav.map((item) => {
-						const selected =
-							item.to === "/" ? pathname === "/" : pathname.startsWith(item.to);
+						const selected = active(item.to);
 						return (
 							<ListItemButton
 								key={item.to}
@@ -140,6 +142,35 @@ export function Shell({
 				component="main"
 				sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}
 			>
+				<Box
+					component="nav"
+					sx={{
+						display: { xs: "flex", md: "none" },
+						overflowX: "auto",
+						borderBottom: 1,
+						borderColor: "divider",
+					}}
+				>
+					{nav.map((item) => (
+						<ListItemButton
+							key={item.to}
+							component={NavLink}
+							to={item.to}
+							selected={active(item.to)}
+							sx={{
+								flexDirection: "column",
+								gap: 0.25,
+								px: 0.5,
+								flex: "1 0 62px",
+								fontSize: 11,
+								"& svg": { fontSize: 20 },
+							}}
+						>
+							{item.icon}
+							{item.label}
+						</ListItemButton>
+					))}
+				</Box>
 				<ApprovalBanner />
 				{children}
 			</Box>

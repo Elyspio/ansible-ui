@@ -7,6 +7,7 @@ import { useRunsRealtime } from "@/core/signalr/useRunsRealtime";
 import { useRepositoryRealtime } from "@/core/signalr/useRepositoryRealtime";
 import { Shell } from "@/view/layout/Shell";
 import { PlaybooksPage } from "@/view/playbooks/PlaybooksPage";
+import { SchedulesPage } from "@/view/schedules/SchedulesPage";
 import { HistoryPage } from "@/view/runs/HistoryPage";
 import { RunPage } from "@/view/runs/RunPage";
 import { InventoryPage } from "@/view/inventory/InventoryPage";
@@ -36,7 +37,7 @@ export function App() {
 
 	return (
 		<ThemeProvider theme={theme}>
-			<CssBaseline />
+			<CssBaseline enableColorScheme />
 			<SnackbarProvider
 				maxSnack={3}
 				anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
@@ -46,6 +47,7 @@ export function App() {
 					<Shell mode={mode} onToggleMode={toggleMode}>
 						<Routes>
 							<Route path="/" element={<PlaybooksPage />} />
+							<Route path="/schedules" element={<SchedulesPage />} />
 							<Route path="/runs" element={<HistoryPage />} />
 							<Route path="/runs/:id" element={<RunPage />} />
 							<Route path="/inventory" element={<InventoryPage />} />

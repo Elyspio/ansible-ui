@@ -29,12 +29,20 @@ export function passkeyError(error: unknown): unknown {
 		: error;
 }
 
+/** Base64url SHA-256, the challenge of a serialized document. */
+export async function sha256(content: string): Promise<string> {
+	return toBase64Url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(content)));
+}
+
 /** Refuses content that is not the one behind the challenge: the relay may be compromised. */
 export async function openReview(pending: PendingRevision): Promise<OpenedRevision> {
-	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pending.content));
-	if (toBase64Url(digest) !== pending.challenge)
+	if ((await sha256(pending.content)) !== pending.challenge)
 		throw new Error("les modifications affichées ne correspondent pas à la demande du Rebond");
-	return { ...pending, review: JSON.parse(pending.content) as RevisionReview };
+	const review = JSON.parse(pending.content) as RevisionReview & { purpose?: string };
+	// The same passkey signs schedule changes: never sign one from the approval dialog.
+	if (review.purpose !== "ansible-ui/approve-revision/v1")
+		throw new Error("la demande ne concerne pas une révision");
+	return { ...pending, review };
 }
 
 /** A renewal only changes the expiry and the nonce. */
@@ -54,13 +62,21 @@ export async function signApproval(
 ): Promise<RevisionProof> {
 	if (!pending || !sameReview(reviewed, pending.review))
 		throw new Error("la révision ou ses modifications ont changé, relisez-les");
-	if (!pending.credentialIds.length || !pending.relyingPartyId)
+	return signChallenge(pending.challenge, pending);
+}
+
+/** Asks for one of the passkeys enrolled on the Rebond, with user verification. */
+export async function signChallenge(
+	challenge: string,
+	{ relyingPartyId, credentialIds }: Pick<PendingRevision, "relyingPartyId" | "credentialIds">,
+): Promise<RevisionProof> {
+	if (!credentialIds.length || !relyingPartyId)
 		throw new Error("aucune passkey enregistrée sur le Rebond");
 	const credential = (await navigator.credentials.get({
 		publicKey: {
-			challenge: fromBase64Url(pending.challenge),
-			rpId: pending.relyingPartyId,
-			allowCredentials: pending.credentialIds.map((id) => ({
+			challenge: fromBase64Url(challenge),
+			rpId: relyingPartyId,
+			allowCredentials: credentialIds.map((id) => ({
 				type: "public-key",
 				id: fromBase64Url(id),
 			})),
@@ -71,7 +87,7 @@ export async function signApproval(
 	if (!credential) throw new Error("aucune passkey sélectionnée");
 	const response = credential.response as AuthenticatorAssertionResponse;
 	return {
-		challenge: pending.challenge,
+		challenge,
 		credentialId: toBase64Url(credential.rawId),
 		clientData: toBase64Url(response.clientDataJSON),
 		authenticatorData: toBase64Url(response.authenticatorData),

@@ -19,23 +19,25 @@ import { defaultRunOptions, RunOptionsFields, toRunRequest } from "./RunOptionsF
 
 export function LaunchDialog({
 	playbook,
+	initialOptions = defaultRunOptions,
 	onClose,
 }: {
-	playbook: Playbook | null;
+	playbook: Pick<Playbook, "path"> | null;
+	initialOptions?: typeof defaultRunOptions;
 	onClose: () => void;
 }) {
 	const navigate = useNavigate();
 	const { enqueueSnackbar } = useSnackbar();
 	const runs = useRuns();
 	const submit = useSubmitRun();
-	const [options, setOptions] = useState(defaultRunOptions);
+	const [options, setOptions] = useState(initialOptions);
 	const [submission] = useState(createSubmission);
 
 	const busy = runs.data?.some((r) => r.status === "Running" || r.status === "Queued") ?? false;
 
 	const close = () => {
 		submission.finish();
-		setOptions(defaultRunOptions);
+		setOptions(initialOptions);
 		onClose();
 	};
 

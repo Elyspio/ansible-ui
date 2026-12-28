@@ -20,6 +20,8 @@ public sealed class Journal : IDisposable
 			CREATE TABLE IF NOT EXISTS logs(id TEXT, seq INTEGER, chunk TEXT, PRIMARY KEY(id,seq));
 			CREATE TABLE IF NOT EXISTS approvals(id INTEGER PRIMARY KEY, pin TEXT NOT NULL, revision TEXT NOT NULL,
 				source TEXT NOT NULL, at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+			CREATE TABLE IF NOT EXISTS schedules(id INTEGER PRIMARY KEY, pin TEXT NOT NULL, profiles TEXT NOT NULL,
+				source TEXT NOT NULL, at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 			UPDATE jobs SET exit=-3 WHERE exit IS NULL;
 			""");
 	}
@@ -54,6 +56,28 @@ public sealed class Journal : IDisposable
 	/// <summary>Rows are only added, which keeps the history of approvals.</summary>
 	public void Approve(string pin, string revision, string source) =>
 		Execute("INSERT INTO approvals(pin,revision,source) VALUES(@p0,@p1,@p2)", pin, revision, source);
+
+	/// <summary>Schedules in force, with the configured ones they started from.</summary>
+	public (long Version, string Pin, string Profiles, string Source)? Schedules()
+	{
+		lock (_gate)
+		{
+			using var cmd = _db.CreateCommand();
+			cmd.CommandText = "SELECT id, pin, profiles, source FROM schedules ORDER BY id DESC LIMIT 1";
+			using var reader = cmd.ExecuteReader();
+			return reader.Read() ? (reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetString(3)) : null;
+		}
+	}
+
+	/// <summary>Rows are only added: the row id is the version, and it never goes back.</summary>
+	public long SaveSchedules(string pin, string profiles, string source)
+	{
+		lock (_gate)
+		{
+			Execute("INSERT INTO schedules(pin,profiles,source) VALUES(@p0,@p1,@p2)", pin, profiles, source);
+			return Schedules()!.Value.Version;
+		}
+	}
 
 	public bool Begin(Guid id, Guid attempt) =>
 		Execute("INSERT OR IGNORE INTO jobs(id,attempt) VALUES(@p0,@p1)", id, attempt) == 1;

@@ -1,7 +1,16 @@
 import { Link as RouterLink } from "react-router";
-import { Alert, Box, List, ListItem, ListItemButton, Skeleton, Typography } from "@mui/material";
+import {
+	Alert,
+	Box,
+	Button,
+	List,
+	ListItem,
+	ListItemButton,
+	Skeleton,
+	Typography,
+} from "@mui/material";
 import HistoryRoundedIcon from "@mui/icons-material/HistoryRounded";
-import { useRuns } from "@/core/api/queries";
+import { useHistoryPages } from "@/core/api/queries";
 import { formatDuration, formatRelative } from "@/core/format";
 import { mono } from "@/config/theme";
 import { StatusChip } from "@/view/components/StatusChip";
@@ -11,7 +20,15 @@ import { DraftRunChip } from "./DraftRunChip";
 import { RunAgainButton } from "./RunAgainButton";
 
 export function HistoryPage() {
-	const { data, isPending, error } = useRuns();
+	const {
+		data: pages,
+		isPending,
+		error,
+		hasNextPage,
+		fetchNextPage,
+		isFetchingNextPage,
+	} = useHistoryPages();
+	const data = pages?.pages.flat();
 
 	return (
 		<Box sx={{ px: { xs: 2, md: 5 }, py: 4, maxWidth: 1180 }}>
@@ -24,7 +41,7 @@ export function HistoryPage() {
 					mb: 3,
 				}}
 			>
-				Every run, newest first — output and recap are kept forever.
+				Newest runs first. Scheduled runs are kept for 90 days after completion.
 			</Typography>
 
 			{error && <Alert severity="error">Could not load runs: {error.message}</Alert>}
@@ -134,6 +151,11 @@ export function HistoryPage() {
 					</ListItem>
 				))}
 			</List>
+			{hasNextPage && (
+				<Button disabled={isFetchingNextPage} onClick={() => void fetchNextPage()}>
+					Load older runs
+				</Button>
+			)}
 		</Box>
 	);
 }

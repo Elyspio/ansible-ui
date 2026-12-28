@@ -46,11 +46,81 @@ public sealed class KeycloakE2ETests
 		await Expect(page.GetByRole(AriaRole.Heading, new PageGetByRoleOptions { Name = "History" })).ToBeVisibleAsync();
 		await Expect(page.GetByText("No runs yet", new PageGetByTextOptions { Exact = true })).ToBeVisibleAsync();
 
-		await ApproveRevisionWithPasskeyAsync(page, api, ct);
+		var approval = await ApproveRevisionWithPasskeyAsync(page, api, ct);
+
+		var profile = new ScheduleProfile { Id = "security-audit",
+			Playbook = "playbooks/audit.yml", Limit = "web", EveryHours = 24, OffsetMinutes = 150 };
+		using var published = await api.PostAsJsonAsync("/api/runner/publish", new Publication(
+			new(new string('a', 40), [Playbook.FromPath(profile.Playbook)], new([], [])), []), ct);
+		published.EnsureSuccessStatusCode();
+		using var journal = new Journal(":memory:");
+		var gate = new ScheduleGate(journal, approval, [], new([profile.Playbook], ["", "web"]), "test", TimeProvider.System);
+		await ReportAsync();
+		await page.GetByRole(AriaRole.Link, new() { Name = "Schedules" }).ClickAsync();
+		await Button("New schedule").ClickAsync();
+		await page.GetByLabel("Name").FillAsync(profile.Id);
+		await ChooseAsync("Playbook", profile.Playbook);
+		await ChooseAsync("Target", "web");
+		await page.GetByLabel("Time (UTC)").FillAsync("02:30");
+		await Button("Sign and create").ClickAsync();
+		await ApplyAsync();
+		gate.Profiles.ShouldBe([profile]);
+		await Expect(page.GetByRole(AriaRole.Heading, new() { Name = profile.Id })).ToBeVisibleAsync();
+		await page.GetByRole(AriaRole.Button, new() { Name = "Pause", Exact = true }).ClickAsync();
+		await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Resume" })).ToBeVisibleAsync();
+		await page.SetViewportSizeAsync(390, 844);
+		await page.GetByRole(AriaRole.Button, new() { Name = "Resume" }).ClickAsync();
+		await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Pause", Exact = true })).ToBeVisibleAsync();
+		await page.GetByRole(AriaRole.Button, new() { Name = "Run now" }).ClickAsync();
+		await Expect(page.GetByRole(AriaRole.Dialog).GetByText("web", new() { Exact = true })).ToBeVisibleAsync();
+		await Button("Cancel").ClickAsync();
+
+		await Button("Edit " + profile.Id).ClickAsync();
+		await ChooseAsync("Repeat", "Weekly");
+		await ChooseAsync("Day", "Monday");
+		await Button("Sign and save").ClickAsync();
+		await ApplyAsync();
+		gate.Profiles.ShouldBe([profile with { EveryHours = 168, OffsetMinutes = 4 * 1440 + 150 }]);
+		await Expect(page.GetByText("Mondays at 02:30")).ToBeVisibleAsync();
+
+		await Button("Delete " + profile.Id).ClickAsync();
+		await Button("Sign and delete").ClickAsync();
+		await ApplyAsync();
+		gate.Profiles.ShouldBeEmpty();
+		await Expect(page.GetByText("No schedules", new() { Exact = true })).ToBeVisibleAsync();
+
+		ILocator Button(string name) => page.GetByRole(AriaRole.Button, new() { Name = name, Exact = true });
+
+		async Task ChooseAsync(string field, string option)
+		{
+			await page.GetByRole(AriaRole.Combobox, new() { Name = field }).ClickAsync();
+			await page.GetByRole(AriaRole.Option, new() { Name = option, Exact = true }).ClickAsync();
+		}
+
+		async Task ReportAsync()
+		{
+			using var reported = await api.PostAsJsonAsync("/api/runner/schedules", gate.State, ct);
+			reported.EnsureSuccessStatusCode();
+		}
+
+		// Plays the loop of the worker.
+		async Task ApplyAsync()
+		{
+			bool announced;
+			do
+			{
+				using var poll = await api.PostAsync("/api/runner/acquire", null, ct);
+				announced = poll.Headers.Contains("X-Schedule-Change");
+			} while (!announced);
+			using var taken = await api.PostAsync("/api/runner/schedule-change", null, ct);
+			gate.TryApply((await taken.Content.ReadFromJsonAsync<SignedScheduleChange>(ct))!).ShouldBeTrue();
+			await ReportAsync();
+			await Expect(page.GetByRole(AriaRole.Dialog)).ToBeHiddenAsync();
+		}
 	}
 
 	/// <summary>Real browser ceremonies against the real gate; only the worker process and Git are absent.</summary>
-	private static async Task ApproveRevisionWithPasskeyAsync(IPage page, HttpClient api, CancellationToken ct)
+	private static async Task<ApprovalOptions> ApproveRevisionWithPasskeyAsync(IPage page, HttpClient api, CancellationToken ct)
 	{
 		var devtools = await page.Context.NewCDPSessionAsync(page);
 		await devtools.SendAsync("WebAuthn.enable");
@@ -105,6 +175,7 @@ public sealed class KeycloakE2ETests
 		(await gate.CheckAsync("next", ct)).ShouldBeNull();
 		await PostAsync("publish", new Publication(new("next", [], new([], [])), []));
 		await Expect(page.GetByText("Approbation transmise")).ToBeHiddenAsync();
+		return options;
 
 		async Task PostAsync<T>(string path, T body)
 		{

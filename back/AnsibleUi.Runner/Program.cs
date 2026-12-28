@@ -23,6 +23,7 @@ http.DefaultRequestHeaders.Add("X-Runner-Token", token);
 var audience = Required("Audience");
 var issuer = Required("Issuer");
 var subject = Required("Subject");
+if (subject == ScheduleProfile.ServiceSubject) throw new InvalidDataException("Reserved subject");
 var approved = Required("ApprovedRevision");
 Environment.SetEnvironmentVariable("PYTHONDONTWRITEBYTECODE", "1");
 using var publicKey = ECDsa.Create();
@@ -52,6 +53,9 @@ var gate = approval is null ? null : new RevisionGate(journal, approval, approve
 	await git.FetchAsync(token);
 	return await git.CompareAsync(known, head, approval.WatchedPaths, token);
 }, TimeProvider.System);
+var schedules = new ScheduleGate(journal, approval, config.GetSection("Schedules").Get<ScheduleProfile[]>() ?? [],
+	new(config.GetSection("AllowedPlaybooks").Get<string[]>() ?? [], config.GetSection("AllowedLimits").Get<string[]>() ?? []),
+	audience, TimeProvider.System);
 var ansible = new AnsibleRebond(commands, Options.Create(new AnsibleOptions { WorkingDirectory = directory }));
 using var shutdown = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; shutdown.Cancel(); };
@@ -90,6 +94,15 @@ async Task ApproveAsync()
 	gate?.TryApprove((await response.Content.ReadFromJsonAsync<RevisionProof>(ct))!);
 	// Publish the approved revision, or the reason of the refusal, without waiting for the next check.
 	publications.RequestRefresh(force: decided);
+}
+
+async Task ChangeScheduleAsync()
+{
+	using var response = await http.PostAsync("schedule-change", null, ct);
+	response.EnsureSuccessStatusCode();
+	// The next tick of the scheduler reports the result.
+	if (response.StatusCode != HttpStatusCode.NoContent)
+		schedules.TryApply((await response.Content.ReadFromJsonAsync<SignedScheduleChange>(ct))!);
 }
 
 async Task<Publication> CollectAsync(string revision)
@@ -155,11 +168,13 @@ async Task ExecuteAsync(Assignment assignment)
 	var exit = -1;
 	try
 	{
-		var manifest = assignment.Job.Verify(publicKey, id, audience, issuer, subject, DateTimeOffset.UtcNow);
+		var manifest = assignment.Job.Verify(publicKey, id, audience, issuer, subject, DateTimeOffset.UtcNow, allowSchedules: true);
+		var profile = manifest.ScheduleId is null ? null : schedules.Profiles.Single(p => p.Id == manifest.ScheduleId);
 		async Task ValidateAsync()
 		{
 			if (await SynchronizeAsync() != manifest.Revision || manifest.Expires <= DateTimeOffset.UtcNow)
 				throw new InvalidDataException("Stale revision or approval");
+			profile?.Check(manifest, DateTimeOffset.UtcNow);
 		}
 		await ValidateAsync();
 		var info = Execution.Prepare(manifest, config, directory);
@@ -172,8 +187,17 @@ async Task ExecuteAsync(Assignment assignment)
 		else if (manifest.Expires <= DateTimeOffset.UtcNow) throw new InvalidDataException("Expired approval");
 		else
 		{
+			profile?.Check(manifest, DateTimeOffset.UtcNow);
+			using var timeout = new CancellationTokenSource();
+			using var execution = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token, timeout.Token);
+			if (profile != null) timeout.CancelAfter(TimeSpan.FromMinutes(profile.TimeoutMinutes));
 			delivery = progress.FlushAsync(cancel, ct);
-			exit = await Execution.RunAsync(info, Append, cancel.Token);
+			exit = await Execution.RunAsync(info, Append, execution.Token);
+			if (exit == -2 && timeout.IsCancellationRequested && !cancel.IsCancellationRequested)
+			{
+				Append($"[runner] Schedule timed out after {profile!.TimeoutMinutes} minutes.\n");
+				exit = -1;
+			}
 		}
 	}
 	catch (Microsoft.Data.Sqlite.SqliteException) { exit = -3; throw; }
@@ -221,6 +245,7 @@ async Task HeartbeatAsync()
 	catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
 }
 
+var scheduler = new RunScheduler(() => schedules.State, audience, http, TimeProvider.System);
 var heartbeat = HeartbeatAsync();
 while (!ct.IsCancellationRequested)
 {
@@ -228,10 +253,12 @@ while (!ct.IsCancellationRequested)
 	{
 		await progress.FlushAsync(null, ct);
 		await publications.TryPublishAsync(SynchronizeAsync, CollectAsync, PublishAsync, ct);
+		await scheduler.TickAsync(ct);
 		using var response = await http.PostAsync("acquire", null, ct);
 		if (response.StatusCode == HttpStatusCode.NoContent)
 		{
 			if (response.Headers.Contains("X-Approval")) await ApproveAsync();
+			else if (response.Headers.Contains("X-Schedule-Change")) await ChangeScheduleAsync();
 			else if (response.Headers.Contains("X-Refresh") && !publications.RequestRefresh())
 				await Task.Delay(5000, ct);
 			continue;

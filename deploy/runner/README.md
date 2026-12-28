@@ -25,6 +25,34 @@ Set these API environment variables on every replica.
 
 Match Issuer, Subject and Audience in the local config. Pin the full reviewed Git commit in ApprovedRevision. Later revisions follow [Approve new revisions](#approve-new-revisions). Publish only a dedicated clean checkout. The adapter resets tracked files to the configured branch. Keep secrets outside Git and the checkout. Supply SSH identities and known_hosts under the service home, read-only Git permissions and a Vault password file outside the checkout. Check dependencies and delegated tasks on each revision. An empty string in AllowedLimits explicitly permits the whole inventory. Limit is a literal list of approved Ansible patterns. Diff defaults to disabled.
 
+## Scheduled runs
+
+Schedules are off by default. With a [passkey enrolled](#approve-new-revisions) on the Rebond, create, edit and delete them in **Schedules**. The browser signs the exact change for the version of the schedules it displays. The API only relays it. The worker verifies the passkey, then accepts only an allowed playbook and an allowed target. It applies the change between two Runs. A signature expires after 10 minutes and works once.
+
+Changes are kept in the schedules table of the journal, with their source. The configuration can also define initial schedules in this optional top-level section. Use an allowed playbook and target, then restart the worker.
+
+```json
+{
+  "Schedules": [
+    {
+      "Id": "apt-audit",
+      "Playbook": "playbooks/apt-audit.yml",
+      "Limit": "web",
+      "EveryHours": 1,
+      "OffsetMinutes": 5,
+      "TimeoutMinutes": 20
+    }
+  ]
+}
+```
+
+- Changing this section overrides every change made in the UI. Restarting with the same section keeps them. Removing the Approval section and restarting cancels them for good, like approved revisions.
+- Adding a profile authorizes automatic execution immediately, including the current slot if still open. Use unique lowercase IDs (letters, digits, hyphens and underscores). Keep IDs stable for history and pause state. A schedule follows the revision approved on the Rebond. Approving a revision, even automatically because no watched path changed, therefore changes what the next slot executes. While a revision awaits approval, no slot starts.
+- Slots start at the Unix epoch plus the offset, every 1 to 744 hours in UTC. The offset must fit in the interval. The example runs at five minutes past each hour. Keep clocks synchronized. Set a timeout of 1 to 1440 minutes and stagger long jobs. A single worker polls between runs, so a busy worker can miss slots. Only the current slot can start, within 30 minutes and before manifest expiration.
+- The worker requests a signed Run as `ansible-ui:scheduler` using its existing HTTPS channel. The worker checks the signed profile ID, deterministic Run ID, target, playbook and revision locally before execution. Preserve the journal. Editing a profile changes its Run ID and may trigger another execution during the same window.
+- In **Schedules**, pause prevents future submissions. Cancel queued or running work separately. A database writer can change the pause flag. For hard revocation delete the schedule. A schedule created later under the same name is not paused. **Run now** opens the ordinary operator dialog with the target prefilled. The manual run uses the current publication and manual execution policy.
+- The page warns when there is no success in two intervals. Monitor the page or add external monitoring for unattended alerts. Scheduled Run records and output expire in MongoDB 90 days after completion. Manual history and consumed IDs in SQLite are unaffected.
+
 ## Cutover and recovery
 
 1. Export outstanding edits, freeze submissions, drain existing jobs and stop every old API consumer. Keep a database backup. Old historical Runs remain readable. Old queued requests must be resubmitted.
@@ -62,6 +90,8 @@ WatchedPaths lists files or directories relative to the repository root. The wor
 The diff covers the watched paths and is stored in MongoDB until the next publication. It can show files outside the Ansible directory, so check them for secrets. Full lines of Vault ciphertext are masked and long diffs are truncated with a warning.
 
 Approvals are kept in the approvals table of the journal, with their source. Changing ApprovedRevision overrides them. Restarting with the value already configured does not: to cancel later approvals in that case, remove the Approval section and restart. They stay cancelled if you restore it. A compromised frontend could show a false diff before you sign. If you suspect it, review in the forge and set ApprovedRevision by hand.
+
+The same passkeys sign changes of the [schedules](#scheduled-runs). Revoking a passkey keeps the schedules it signed.
 
 Upgrade the API before the worker, which needs the new endpoints.
 

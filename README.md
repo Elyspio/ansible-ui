@@ -4,6 +4,8 @@ Launch and monitor Ansible playbooks from a read-only Git publication. The Linux
 
 **Breaking deployment change.** Follow the [runner setup and cutover guide](deploy/runner/README.md) before upgrading. The API no longer executes SSH commands. Draft editing and execution have been removed. Export pending edits first. Previous Runs remain readable. Historical Draft Runs cannot be repeated.
 
+Optional [scheduled runs](deploy/runner/README.md#scheduled-runs) use a separate service identity. Open **Schedules** to create, edit or delete them with a passkey enrolled on the Rebond, pause them and inspect recent runs.
+
 See the [design and trust boundaries](docs/runner-prive.md).
 
 ## Configuration

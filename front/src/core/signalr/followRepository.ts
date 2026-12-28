@@ -16,11 +16,13 @@ export function followRepository(client: QueryClient): () => void {
 	const reload = () => {
 		void client.invalidateQueries({ queryKey: qk.pendingRevision });
 		void client.invalidateQueries({ queryKey: qk.playbooks });
+		void client.invalidateQueries({ queryKey: qk.schedules });
 		void client.invalidateQueries({ queryKey: qk.inventory });
 		void client.invalidateQueries({ queryKey: qk.files, exact: true });
 	};
 	const onRepositoryStatusChanged = (status: RepositoryStatus) => {
 		client.setQueryData(qk.repository, status);
+		void client.invalidateQueries({ queryKey: qk.schedules });
 		void client.invalidateQueries({ queryKey: qk.pendingRevision });
 	};
 	const onRepositoryChanged = (status: RepositoryStatus) => {

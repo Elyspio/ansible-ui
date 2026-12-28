@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { openReview } from "@/core/webauthn/passkey";
 import { http } from "./client";
 import type {
@@ -14,6 +14,8 @@ import type {
 export const qk = {
 	playbooks: ["playbooks"] as const,
 	runs: ["runs"] as const,
+	schedules: ["runs", "schedules"] as const,
+	history: ["runs", "history"] as const,
 	run: (id: string) => ["runs", id] as const,
 	inventory: ["inventory"] as const,
 	hostVars: (host: string) => ["inventory", "hosts", host, "vars"] as const,
@@ -31,6 +33,18 @@ export function usePlaybooks() {
 		queryFn: async () => (await http.get<Playbook[]>("/api/playbooks")).data,
 		// SignalR invalidates this snapshot when the repository revision changes.
 		staleTime: 60_000,
+	});
+}
+
+export function useHistoryPages() {
+	const take = 50;
+	return useInfiniteQuery({
+		queryKey: qk.history,
+		initialPageParam: 0,
+		refetchInterval: 30000,
+		queryFn: async ({ pageParam }) =>
+			(await http.get<Run[]>("/api/runs", { params: { skip: pageParam, take } })).data,
+		getNextPageParam: (page, _pages, skip) => (page.length === take ? skip + take : undefined),
 	});
 }
 

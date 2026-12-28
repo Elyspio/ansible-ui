@@ -14,7 +14,7 @@ public sealed class ApprovalTests
 	private const string Pin = "pinned";
 	private const string Origin = "https://ansible.example.org";
 	private const string RelyingParty = "ansible.example.org";
-	private const string Credential = "Y3JlZGVudGlhbA"; // test value, gitleaks:allow
+	internal const string Credential = "Y3JlZGVudGlhbA"; // test value, gitleaks:allow
 
 	private sealed class Clock : TimeProvider
 	{
@@ -23,7 +23,7 @@ public sealed class ApprovalTests
 	}
 
 	/// <summary>Software authenticator. Each argument breaks one property of the assertion.</summary>
-	private static RevisionProof Sign(AsymmetricAlgorithm key, string challenge, string origin = Origin, string relyingParty = RelyingParty,
+	internal static RevisionProof Sign(AsymmetricAlgorithm key, string challenge, string origin = Origin, string relyingParty = RelyingParty,
 		byte flags = 0x1D, string type = "webauthn.get", bool crossOrigin = false, string credential = Credential)
 	{
 		var client = JsonSerializer.SerializeToUtf8Bytes(new { type, challenge, origin, crossOrigin });
@@ -35,7 +35,7 @@ public sealed class ApprovalTests
 		return new(challenge, credential, Base64Url.EncodeToString(client), Base64Url.EncodeToString(authenticator), Base64Url.EncodeToString(signature));
 	}
 
-	private static ApprovalOptions Options(AsymmetricAlgorithm key, params string[] watched) => new ApprovalOptions
+	internal static ApprovalOptions Options(AsymmetricAlgorithm key, params string[] watched) => new ApprovalOptions
 	{
 		RelyingPartyId = RelyingParty, Origin = Origin, WatchedPaths = [.. watched],
 		Credentials = [new() { Id = Credential, PublicKey = Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()) }]

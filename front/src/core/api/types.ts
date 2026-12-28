@@ -16,6 +16,7 @@ export interface HostRecap {
 }
 
 export interface Run {
+	scheduleId?: string | null;
 	id: string;
 	playbook: string;
 	options: RunOptions;
